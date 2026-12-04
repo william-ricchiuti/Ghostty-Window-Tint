@@ -3,7 +3,6 @@
 
 typeset -g ROOT=${0:A:h:h}
 typeset -g TMP=$(mktemp -d)
-trap 'rm -rf $TMP' EXIT
 
 export HOME=$TMP/home GHOSTTY_TINT_FORCE=1 GHOSTTY_TINT_BASE='#282c34'
 mkdir -p $HOME/code/{alpha,beta,gamma}/sub $HOME/notes "$HOME/code/with space/.git"
@@ -112,5 +111,24 @@ for i in {1..100}; do zpty -r -t gwt chunk 2>/dev/null && buf+=$chunk; [[ $buf =
 [[ $buf == *'LINE=[git st]'* ]]; check pty-typeahead-kept 0 $?
 zpty -d gwt
 
+# A full command line typed before the first prompt must not be read by the
+# query: skip the query, leave the line for the shell, ask at the next prompt.
+cat > $TMP/child2.zsh <<CHILD
+sleep 0.3
+source $SCRIPT
+_gwt_apply >/dev/null
+print -r -- "FIRST base=[\$_gwt_base]"
+read -r line
+print -r -- "LINE=[\$line] END"
+CHILD
+zpty -b gwt2 "env -u GHOSTTY_TINT_BASE HOME=$HOME GHOSTTY_TINT_FORCE=1 GHOSTTY_TINT_STATE=$TMP/pty-state2 zsh -f -i $TMP/child2.zsh"
+zpty -w gwt2 'echo typed-ahead'
+buf=
+for i in {1..100}; do zpty -r -t gwt2 chunk 2>/dev/null && buf+=$chunk; [[ $buf == *END* ]] && break; sleep 0.02; done
+[[ $buf != *$'\e]11;?'* && $buf == *'FIRST base=[]'* ]]; check pty-fullline-skips-query 0 $?
+[[ $buf == *'LINE=[echo typed-ahead] END'* ]]; check pty-fullline-left-for-shell 0 $?
+zpty -d gwt2
+
+rm -rf $TMP   # not an EXIT trap: zpty children would run it too
 print "passed $passes, failed $fails"
 (( fails == 0 ))

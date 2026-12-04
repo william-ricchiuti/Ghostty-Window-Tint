@@ -31,6 +31,7 @@ if [[ -z "$GHOSTTY_TINT_FORCE" ]]; then
 fi
 
 zmodload zsh/mathfunc 2>/dev/null
+zmodload zsh/zselect 2>/dev/null
 
 (( ${+GHOSTTY_TINT_PALETTE} )) || typeset -ga GHOSTTY_TINT_PALETTE=(
   rose:#fb7185 orange:#fb923c amber:#fbbf24 lime:#a3e635
@@ -195,10 +196,13 @@ _gwt_typeahead() {
 }
 
 # Ask Ghostty for its configured background (after clearing any earlier tint).
+# Returns 2 without asking if a typed-ahead command (a full line) is already
+# waiting, so it runs normally; the caller tries again at the next prompt.
 # Keys typed while we wait for the answer are put back on the command line.
 _gwt_query_base() {
   REPLY=
   [[ -t 0 ]] && [[ -w /dev/tty ]] || return 1
+  (( $+builtins[zselect] )) && zselect -t 0 -r 0 2>/dev/null && return 2
   local resp= c
   printf '\e]111\e\\\e]11;?\e\\' > /dev/tty
   while read -rs -t 0.3 -k 1 c < /dev/tty; do
@@ -227,6 +231,9 @@ _gwt_update() {
       _gwt_base=$GHOSTTY_TINT_BASE
     elif _gwt_query_base; then
       _gwt_base=$REPLY
+    elif (( $? == 2 )); then
+      _gwt_pwd= _gwt_root= _gwt_index= _gwt_bg=   # typed-ahead; retry next prompt
+      return 1
     else
       _gwt_base='#282c34'   # Ghostty's default background
     fi
@@ -237,7 +244,7 @@ _gwt_update() {
 
 _gwt_apply() {
   (( _gwt_enabled )) || return 0
-  _gwt_update
+  _gwt_update || return 0
   # Re-sent on every prompt so the tint comes back after a program resets colors.
   if (( GHOSTTY_TINT_STRENGTH > 0 )); then
     printf '\e]11;%s\e\\' $_gwt_bg
@@ -261,7 +268,7 @@ _gwt_preexec() {
 ghostty-tint() {
   case $1 in
     status)
-      _gwt_update
+      _gwt_update || { print -r -- "(not set yet; try again at the next prompt)"; return 1; }
       local entry=${GHOSTTY_TINT_PALETTE[_gwt_index]}
       print -r -- "${(U)entry%%:*}  ${entry#*:}  ${_gwt_root/#$HOME/~}"
       (( _gwt_enabled )) || print -r -- "(off in this shell)"
