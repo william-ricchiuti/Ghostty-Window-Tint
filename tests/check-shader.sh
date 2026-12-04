@@ -1,0 +1,17 @@
+#!/bin/sh
+# Compile-check the border shader the way Ghostty does: Ghostty's shadertoy
+# prefix (uniform declarations) + our shader, validated by glslang.
+# Needs: glslangValidator (brew install glslang / apt install glslang-tools), curl.
+set -eu
+
+GHOSTTY_REF="${GHOSTTY_REF:-38cc65712981650ee9ae37f3f498706ef1012a62}"
+PREFIX_URL="https://raw.githubusercontent.com/ghostty-org/ghostty/${GHOSTTY_REF}/src/renderer/shaders/shadertoy_prefix.glsl"
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+curl -fsSL "$PREFIX_URL" -o "$tmp/prefix.glsl"
+cat "$tmp/prefix.glsl" "$here/shaders/window-tint-border.glsl" > "$tmp/shader.frag"
+glslangValidator -G "$tmp/shader.frag" -o /dev/null
+echo "shader OK (ghostty ${GHOSTTY_REF})"
