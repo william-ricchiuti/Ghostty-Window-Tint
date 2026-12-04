@@ -12,39 +12,41 @@ touch $HOME/code/gamma/.git.tmp   # noise
 # A worktree-style repo, where .git is a file instead of a directory.
 mkdir -p $HOME/code/worktree && print 'gitdir: /elsewhere' > $HOME/code/worktree/.git
 
-source $ROOT/ghostty-window-tint.zsh
+typeset -g SCRIPT=${GWT_TEST_SCRIPT:-$ROOT/ghostty-window-tint.zsh}  # override to test another copy
+source $SCRIPT
 
 integer fails=0 passes=0
 check() {  # name expected actual
   if [[ $2 == $3 ]]; then (( passes++ )); else (( fails++ )); print -r -- "FAIL $1: expected [$2] got [$3]"; fi
 }
+r() { "$@"; print -r -- "$REPLY"; }  # run a REPLY-returning helper, print the result
 
-check fnv1a           440920331                  "$(_gwt_fnv1a abc)"
-check hue-red         0.0000                     "$(_gwt_hue '#ff0000')"
-check hue-sky         198.4375                   "$(_gwt_hue '#38bdf8')"
-check hue-distance    20.0000                    "$(_gwt_hue_distance 350 10)"
-check mix-zero        '#282c34'                  "$(_gwt_mix '#282c34' '#fb7185' 0)"
-check mix-one         '#fb7185'                  "$(_gwt_mix '#282c34' '#fb7185' 1)"
-check mix-012         '#41343e'                  "$(_gwt_mix '#282c34' '#fb7185' 0.12)"
-check root-subdir     $HOME/code/alpha           "$(_gwt_project_root $HOME/code/alpha/sub)"
-check root-nongit     $HOME/notes                "$(_gwt_project_root $HOME/notes)"
-check root-trailing   $HOME/code/beta            "$(_gwt_project_root $HOME/code/beta/)"
-check root-home       $HOME                      "$(_gwt_project_root $HOME)"
-check root-slash      /                          "$(_gwt_project_root /)"
-check root-space      "$HOME/code/with space"    "$(_gwt_project_root "$HOME/code/with space")"
-check root-worktree   $HOME/code/worktree        "$(_gwt_project_root $HOME/code/worktree)"
+check fnv1a           440920331                  "$(r _gwt_fnv1a abc)"
+check hue-red         0.0000                     "$(r _gwt_hue '#ff0000')"
+check hue-sky         198.4375                   "$(r _gwt_hue '#38bdf8')"
+check hue-distance    20.0000                    "$(r _gwt_hue_distance 350 10)"
+check mix-zero        '#282c34'                  "$(r _gwt_mix '#282c34' '#fb7185' 0)"
+check mix-one         '#fb7185'                  "$(r _gwt_mix '#282c34' '#fb7185' 1)"
+check mix-012         '#41343e'                  "$(r _gwt_mix '#282c34' '#fb7185' 0.12)"
+check root-subdir     $HOME/code/alpha           "$(r _gwt_project_root $HOME/code/alpha/sub)"
+check root-nongit     $HOME/notes                "$(r _gwt_project_root $HOME/notes)"
+check root-trailing   $HOME/code/beta            "$(r _gwt_project_root $HOME/code/beta/)"
+check root-home       $HOME                      "$(r _gwt_project_root $HOME)"
+check root-slash      /                          "$(r _gwt_project_root /)"
+check root-space      "$HOME/code/with space"    "$(r _gwt_project_root "$HOME/code/with space")"
+check root-worktree   $HOME/code/worktree        "$(r _gwt_project_root $HOME/code/worktree)"
 
 # Distinct colors for the first projects, and stable on repeat.
 local -a idx
-for d in alpha beta gamma; do idx+=$(_gwt_index_for $HOME/code/$d); done
+for d in alpha beta gamma; do idx+=$(r _gwt_index_for $HOME/code/$d); done
 local -a uniq=(${(u)idx})
 check distinct-3      3                          "${#uniq}"
-check stable          $idx[1]                    "$(_gwt_index_for $HOME/code/alpha)"
+check stable          $idx[1]                    "$(r _gwt_index_for $HOME/code/alpha)"
 check state-lines     3                          "$(wc -l < $GHOSTTY_TINT_STATE | tr -d ' ')"
 
 # Twelve projects -> twelve different colors.
 rm -f $GHOSTTY_TINT_STATE; idx=()
-for i in {1..12}; do idx+=$(_gwt_index_for /p$i); done
+for i in {1..12}; do idx+=$(r _gwt_index_for /p$i); done
 uniq=(${(u)idx})
 check distinct-12     12                         "${#uniq}"
 
@@ -57,6 +59,51 @@ GHOSTTY_TINT_STRENGTH=0
 _gwt_pwd= _gwt_root=
 out=$(_gwt_apply)
 [[ $out == *$'\e]11;'* ]]; check strength-0-no-osc11 1 $?
+
+# --- regressions -----------------------------------------------------------
+
+# Helpers must not need a subshell: the background query only works when it
+# runs in the shell itself (it checks for a terminal). It used to be called as
+# $(_gwt_query_base), where stdout is a pipe, so it never ran.
+[[ ${functions[_gwt_update]} != *'$('* && ${functions[_gwt_apply]} != *'$('* ]]
+check no-subshell-in-prompt-path 0 $?
+
+check parse-osc11-st     '#f4f1ea'  "$(r _gwt_parse_osc11 $'\e]11;rgb:f4f4/f1f1/eaea\e\\')"
+check parse-osc11-bel    '#1e1e2e'  "$(r _gwt_parse_osc11 $'\e]11;rgb:1e1e/1e1e/2e2e\a')"
+check typeahead-before   'ls -la'   "$(r _gwt_typeahead $'ls -la\e]11;rgb:1e1e/1e1e/2e2e\e\\')"
+check typeahead-none     ''         "$(r _gwt_typeahead $'\e]11;rgb:1e1e/1e1e/2e2e\a')"
+check typeahead-noreply  'gi'       "$(r _gwt_typeahead 'gi')"
+
+# Status right after cd (same command line) reports the new project.
+cd $HOME/code/alpha && out=$(ghostty-tint status); cd $HOME
+[[ $out == *code/alpha ]]; check status-after-cd 0 $?
+
+# Two shells adding the same new project at once: both must end up with the
+# first line written to the state file.
+rm -f $GHOSTTY_TINT_STATE
+print -r -- $'7\t/raced' >> $GHOSTTY_TINT_STATE
+print -r -- $'2\t/raced' >> $GHOSTTY_TINT_STATE
+check race-first-line-wins 7 "$(r _gwt_index_for /raced)"
+
+# End to end in a real pty: the shell asks for the background, the "terminal"
+# answers, and keys typed before the answer end up on the command line.
+zmodload zsh/zpty
+unset GHOSTTY_TINT_BASE
+cat > $TMP/child.zsh <<CHILD
+source $SCRIPT
+_gwt_apply >/dev/null
+read -z line
+print -r -- "BASE=\$_gwt_base LINE=[\$line] END"
+CHILD
+zpty -b gwt "env -u GHOSTTY_TINT_BASE HOME=$HOME GHOSTTY_TINT_FORCE=1 GHOSTTY_TINT_STATE=$TMP/pty-state zsh -f -i $TMP/child.zsh"
+buf=
+for i in {1..100}; do zpty -r -t gwt chunk 2>/dev/null && buf+=$chunk; [[ $buf == *$'\e]11;?'* ]] && break; sleep 0.02; done
+[[ $buf == *$'\e]11;?'* ]]; check pty-query-sent 0 $?
+zpty -w -n gwt $'git st\e]11;rgb:f4f4/f1f1/eaea\e\\'
+for i in {1..100}; do zpty -r -t gwt chunk 2>/dev/null && buf+=$chunk; [[ $buf == *END* ]] && break; sleep 0.02; done
+[[ $buf == *'BASE=#f4f1ea '* ]]; check pty-base-from-terminal 0 $?
+[[ $buf == *'LINE=[git st]'* ]]; check pty-typeahead-kept 0 $?
+zpty -d gwt
 
 print "passed $passes, failed $fails"
 (( fails == 0 ))
