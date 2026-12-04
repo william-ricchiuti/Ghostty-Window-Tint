@@ -15,6 +15,8 @@ Fixed during macOS testing, before release:
 - `ghostty-tint off` left the border shader showing the old project color.
 - A command typed before the first prompt could be read by the background
   query. It now runs normally and the query waits for the next prompt.
+- Only the prompt hook asks Ghostty for the background. A typed-ahead
+  `ghostty-tint status` printed the raw reply (`^[]11;rgb:...`) on screen.
 - The prompt hook no longer forks subshells. A new project costs about 0.6 ms
   instead of up to 30 ms.
 - `ghostty-tint status` right after `cd` on the same line showed the previous

@@ -97,7 +97,7 @@ zmodload zsh/zpty
 unset GHOSTTY_TINT_BASE
 cat > $TMP/child.zsh <<CHILD
 source $SCRIPT
-_gwt_apply >/dev/null
+_gwt_precmd >/dev/null
 read -z line
 print -r -- "BASE=\$_gwt_base LINE=[\$line] END"
 CHILD
@@ -116,7 +116,7 @@ zpty -d gwt
 cat > $TMP/child2.zsh <<CHILD
 sleep 0.3
 source $SCRIPT
-_gwt_apply >/dev/null
+_gwt_precmd >/dev/null
 print -r -- "FIRST base=[\$_gwt_base]"
 read -r line
 print -r -- "LINE=[\$line] END"
@@ -128,6 +128,23 @@ for i in {1..100}; do zpty -r -t gwt2 chunk 2>/dev/null && buf+=$chunk; [[ $buf 
 [[ $buf != *$'\e]11;?'* && $buf == *'FIRST base=[]'* ]]; check pty-fullline-skips-query 0 $?
 [[ $buf == *'LINE=[echo typed-ahead] END'* ]]; check pty-fullline-left-for-shell 0 $?
 zpty -d gwt2
+
+# Commands never ask the terminal (the reply would be echoed as garbage like
+# ^[]11;rgb:...): status and on work before the background is known, and the
+# next prompt asks.
+cat > $TMP/child3.zsh <<CHILD
+source $SCRIPT
+cd $HOME/code/beta
+ghostty-tint status
+ghostty-tint on
+print -r -- "BG=[\$_gwt_bg] END"
+CHILD
+zpty -b gwt3 "env -u GHOSTTY_TINT_BASE HOME=$HOME GHOSTTY_TINT_FORCE=1 GHOSTTY_TINT_STATE=$TMP/pty-state3 zsh -f -i $TMP/child3.zsh"
+buf=
+for i in {1..100}; do zpty -r -t gwt3 chunk 2>/dev/null && buf+=$chunk; [[ $buf == *END* ]] && break; sleep 0.02; done
+[[ $buf != *$'\e]11;?'* ]]; check commands-never-query 0 $?
+[[ $buf == *'~/code/beta'* && $buf == *'BG=[] END'* ]]; check status-without-base 0 $?
+zpty -d gwt3
 
 rm -rf $TMP   # not an EXIT trap: zpty children would run it too
 print "passed $passes, failed $fails"

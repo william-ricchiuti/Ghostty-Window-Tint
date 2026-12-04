@@ -218,22 +218,30 @@ _gwt_query_base() {
 # --- main hook -------------------------------------------------------------
 
 # Work out project, color, and background for $PWD (no output).
+# Only the prompt hook passes "query": asking the terminal while a command
+# runs would echo the reply onto the screen. Returns 1 if the background is
+# not known yet; the project and color are always set.
 _gwt_update() {
-  [[ $PWD == $_gwt_pwd && -n $_gwt_index ]] && return
-  _gwt_pwd=$PWD
-  _gwt_project_root $PWD
-  [[ $REPLY == $_gwt_root && -n $_gwt_index ]] && return
-  _gwt_root=$REPLY
-  _gwt_index_for $_gwt_root
-  _gwt_index=$REPLY
+  if [[ $PWD != $_gwt_pwd || -z $_gwt_index ]]; then
+    _gwt_pwd=$PWD
+    _gwt_project_root $PWD
+    if [[ $REPLY != $_gwt_root || -z $_gwt_index ]]; then
+      _gwt_root=$REPLY
+      _gwt_index_for $_gwt_root
+      _gwt_index=$REPLY
+      _gwt_bg=
+    fi
+  fi
+  [[ -n $_gwt_bg ]] && return 0
   if [[ -z $_gwt_base ]]; then
     if [[ -n $GHOSTTY_TINT_BASE ]]; then
       _gwt_base=$GHOSTTY_TINT_BASE
+    elif [[ $1 != query ]]; then
+      return 1
     elif _gwt_query_base; then
       _gwt_base=$REPLY
     elif (( $? == 2 )); then
-      _gwt_pwd= _gwt_root= _gwt_index= _gwt_bg=   # typed-ahead; retry next prompt
-      return 1
+      return 1   # a typed-ahead command is waiting; ask at the next prompt
     else
       _gwt_base='#282c34'   # Ghostty's default background
     fi
@@ -244,13 +252,15 @@ _gwt_update() {
 
 _gwt_apply() {
   (( _gwt_enabled )) || return 0
-  _gwt_update || return 0
+  _gwt_update $1 || return 0
   # Re-sent on every prompt so the tint comes back after a program resets colors.
   if (( GHOSTTY_TINT_STRENGTH > 0 )); then
     printf '\e]11;%s\e\\' $_gwt_bg
   fi
   printf '\e]12;%s\e\\' ${GHOSTTY_TINT_PALETTE[_gwt_index]#*:}
 }
+
+_gwt_precmd() { _gwt_apply query; }
 
 # A gray that reads as a normal cursor on the base background.
 _gwt_neutral_gray() {
@@ -268,7 +278,7 @@ _gwt_preexec() {
 ghostty-tint() {
   case $1 in
     status)
-      _gwt_update || { print -r -- "(not set yet; try again at the next prompt)"; return 1; }
+      _gwt_update
       local entry=${GHOSTTY_TINT_PALETTE[_gwt_index]}
       print -r -- "${(U)entry%%:*}  ${entry#*:}  ${_gwt_root/#$HOME/~}"
       (( _gwt_enabled )) || print -r -- "(off in this shell)"
@@ -300,5 +310,5 @@ ghostty-tint() {
 }
 
 autoload -Uz add-zsh-hook
-add-zsh-hook precmd _gwt_apply
+add-zsh-hook precmd _gwt_precmd
 add-zsh-hook preexec _gwt_preexec
