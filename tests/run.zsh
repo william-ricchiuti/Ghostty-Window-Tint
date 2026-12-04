@@ -85,6 +85,13 @@ print -r -- $'7\t/raced' >> $GHOSTTY_TINT_STATE
 print -r -- $'2\t/raced' >> $GHOSTTY_TINT_STATE
 check race-first-line-wins 7 "$(r _gwt_index_for /raced)"
 
+# off: a gray cursor right away (clears the border), the real reset at the
+# next command, and nothing from the prompt hook while off.
+cd $HOME/code/alpha; _gwt_apply >/dev/null
+out=$(ghostty-tint off; print -n '|'; _gwt_apply; print -n '|'; _gwt_preexec; print -n '|'; _gwt_preexec)
+check off-sequence $'\e]111\e\\\e]12;#c8c8c8\e\\||\e]112\e\\|' "$out"
+ghostty-tint on >/dev/null; cd $HOME
+
 # End to end in a real pty: the shell asks for the background, the "terminal"
 # answers, and keys typed before the answer end up on the command line.
 zmodload zsh/zpty

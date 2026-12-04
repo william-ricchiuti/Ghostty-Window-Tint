@@ -41,6 +41,7 @@ zmodload zsh/mathfunc 2>/dev/null
 : ${GHOSTTY_TINT_STATE:=${XDG_STATE_HOME:-$HOME/.local/state}/ghostty-window-tint/assignments}
 
 typeset -g _gwt_enabled=1 _gwt_pwd= _gwt_root= _gwt_index= _gwt_base= _gwt_bg=
+typeset -g _gwt_cursor_reset_pending=0
 typeset -g _gwt_hues_key=
 typeset -ga _gwt_hues
 
@@ -244,6 +245,19 @@ _gwt_apply() {
   printf '\e]12;%s\e\\' ${GHOSTTY_TINT_PALETTE[_gwt_index]#*:}
 }
 
+# A gray that reads as a normal cursor on the base background.
+_gwt_neutral_gray() {
+  local b=${${_gwt_base:-#282c34}#\#}
+  integer lum=$(( (0x${b[1,2]} * 299 + 0x${b[3,4]} * 587 + 0x${b[5,6]} * 114) / 1000 ))
+  (( lum < 128 )) && REPLY='#c8c8c8' || REPLY='#3c3c3c'
+}
+
+_gwt_preexec() {
+  (( _gwt_cursor_reset_pending )) || return 0
+  _gwt_cursor_reset_pending=0
+  printf '\e]112\e\\'
+}
+
 ghostty-tint() {
   case $1 in
     status)
@@ -259,10 +273,16 @@ ghostty-tint() {
       ;;
     off)
       _gwt_enabled=0
-      printf '\e]111\e\\\e]112\e\\'
+      # Ghostty keeps the last iCursorColor when the cursor color is reset
+      # (OSC 112), so the border would stay. Set a gray cursor first (the
+      # shader draws no border for gray), and reset it when the next command
+      # starts, after Ghostty has drawn a frame with the gray.
+      _gwt_neutral_gray
+      printf '\e]111\e\\\e]12;%s\e\\' $REPLY
+      _gwt_cursor_reset_pending=1
       ;;
     on)
-      _gwt_enabled=1 _gwt_pwd= _gwt_root= _gwt_index=
+      _gwt_enabled=1 _gwt_pwd= _gwt_root= _gwt_index= _gwt_cursor_reset_pending=0
       _gwt_apply
       ;;
     *)
@@ -274,3 +294,4 @@ ghostty-tint() {
 
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd _gwt_apply
+add-zsh-hook preexec _gwt_preexec
