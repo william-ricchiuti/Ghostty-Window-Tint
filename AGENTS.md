@@ -5,11 +5,15 @@ This repository is a small project-aware window tint for Ghostty: a zsh hook
 (`shaders/window-tint-border.glsl`). It is a port of
 https://github.com/william-ricchiuti/Wezterm-Window-Tint.
 
-If you were handed this repo to test or release it, read `HANDOFF.md` first.
+If you were handed this repo to test or release it, read `HANDOFF.md` first if
+you have one (it is kept out of git).
 
 - Keep it dependency-free: plain zsh and one shader. No external commands in
   the per-prompt path (no `git`, `python`, `sed`, etc.).
 - Target the current stable Ghostty release on macOS.
+- Helpers return results in `$REPLY`. Never call them as `$(...)` in the prompt
+  path: the background query needs to run in the shell itself, and a subshell
+  costs a fork.
 - Run `zsh -f -i tests/run.zsh` and `sh tests/check-shader.sh` before
   calling anything done. Add a test for every bug you fix.
 - Never edit William's real `~/.zshrc` or Ghostty config without backing them up

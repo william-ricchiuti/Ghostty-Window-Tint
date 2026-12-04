@@ -4,7 +4,7 @@
 # Needs: glslangValidator (brew install glslang / apt install glslang-tools), curl.
 set -eu
 
-GHOSTTY_REF="${GHOSTTY_REF:-38cc65712981650ee9ae37f3f498706ef1012a62}"
+GHOSTTY_REF="${GHOSTTY_REF:-v1.3.1}"   # the release this was tested on
 PREFIX_URL="https://raw.githubusercontent.com/ghostty-org/ghostty/${GHOSTTY_REF}/src/renderer/shaders/shadertoy_prefix.glsl"
 
 here=$(cd "$(dirname "$0")/.." && pwd)
