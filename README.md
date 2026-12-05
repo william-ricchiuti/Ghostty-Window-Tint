@@ -15,6 +15,8 @@ that color in three places:
 
 `cd` into another repo and the window changes color at the next prompt.
 
+![cd between three projects: the background, titlebar, border and cursor change color](docs/cd-demo.gif)
+
 ## How it works
 
 Ghostty has no plugin or scripting API, so nothing inside Ghostty can watch
