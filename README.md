@@ -1,6 +1,8 @@
 # Ghostty Window Tint
 
-Project-aware window tinting for [Ghostty](https://ghostty.org/), ported from
+Running several projects or AI agents in [Ghostty](https://ghostty.org/) side by
+side? Each project gets its own color, automatically, so you can tell your panes
+apart at a glance. Ported from
 [Wezterm-Window-Tint](https://github.com/william-ricchiuti/Wezterm-Window-Tint).
 
 ![Three Ghostty windows, each tinted with its project's color](docs/screenshot.png)
