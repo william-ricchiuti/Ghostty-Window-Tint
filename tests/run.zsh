@@ -395,6 +395,8 @@ session -r $'l\e[Ax\x7fs\e]11;rgb:f4f4/f1f1/eaea\e\\' '' ' >/dev/null; print "<$
 [[ $buf == *'<#f4f1ea>'* && $buf != *(\^\[|not\ found|11\;rgb)* ]]; check keys-during-question 0 $?
 SLOW=0.1 session -r $'\x03' '' 'print "<$_gwt_base>"'
 [[ $buf == *'<#1e1e2e>'* && $buf != *(not\ found|11\;rgb)* ]]; check ctrl-c-during-question 0 $?
+session -r $'print -r "<"My\\ \\*\e]11;rgb:1e1e/1e1e/2e2e\e\\' '' '".txt>"'
+[[ $buf == *'<My *.txt>'* ]]; check backslash-during-question 0 $?
 
 # Powerlevel10k's instant prompt points stdin at /dev/null until after the
 # first prompt hook. The shell must ask at the next prompt instead of guessing.

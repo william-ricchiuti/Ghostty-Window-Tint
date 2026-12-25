@@ -20,6 +20,8 @@ Fixed:
   a command is already running when it comes.
   Arrow keys, a paste, Backspace or Ctrl-C during the first prompt no longer leave
   junk on the command line.
+- Backslashes typed or pasted during the first prompt are kept. `My\ File` used to
+  come back as two words, and `\*` as a bare `*`.
 - The terminal's answer (`^[]11;rgb:...`) no longer shows on screen now and then
   when a new shell starts on a busy machine.
 - `ghostty-tint on` and `ghostty-tint reset` ask for the background again. Use

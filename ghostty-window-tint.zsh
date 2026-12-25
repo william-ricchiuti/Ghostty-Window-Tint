@@ -398,7 +398,7 @@ _gwt_query_base() {
   done
   _gwt_typeahead "$resp"
   _gwt_clean_typed "$REPLY"
-  [[ -n $REPLY ]] && print -z -- "$REPLY"
+  [[ -n $REPLY ]] && print -rz -- "$REPLY"   # -r: keep backslashes
   if _gwt_parse_osc11 "$resp"; then
     # This may have been the answer to an earlier question; one more is coming.
     (( _gwt_unanswered )) && _gwt_catch_late
