@@ -13,7 +13,7 @@
 # Settings (set before sourcing):
 #   GHOSTTY_TINT_STRENGTH   how much of the project color goes into the
 #                           background, 0 to 1. Default 0.12. 0 = no bg tint.
-#   GHOSTTY_TINT_BASE       your normal background as #rrggbb. Default: asked
+#   GHOSTTY_TINT_BASE       your normal background, like '#1e1e2e'. Default: asked
 #                           from Ghostty once per shell, and again after
 #                           "ghostty-tint on" (use that after a theme change).
 #   GHOSTTY_TINT_PALETTE    array of name:#rrggbb entries.
@@ -56,18 +56,21 @@ zmodload zsh/mathfunc 2>/dev/null
 zmodload zsh/zselect 2>/dev/null
 zmodload zsh/datetime 2>/dev/null
 
-(( ${+GHOSTTY_TINT_PALETTE} )) || typeset -ga GHOSTTY_TINT_PALETTE=(
+typeset -ga _gwt_default_palette=(
   rose:#fb7185 orange:#fb923c amber:#fbbf24 lime:#a3e635
   emerald:#34d399 teal:#2dd4bf cyan:#22d3ee sky:#38bdf8
   indigo:#818cf8 violet:#a78bfa fuchsia:#e879f9 pink:#f472b6
 )
+(( ${+GHOSTTY_TINT_PALETTE} )) || typeset -ga GHOSTTY_TINT_PALETTE=($_gwt_default_palette)
 : ${GHOSTTY_TINT_STRENGTH:=0.12}
 : ${GHOSTTY_TINT_STATE:=${XDG_STATE_HOME:-$HOME/.local/state}/ghostty-window-tint/assignments}
 
 typeset -g _gwt_enabled=1 _gwt_pwd= _gwt_root= _gwt_index= _gwt_base= _gwt_bg=
 typeset -g _gwt_cursor_reset_pending=0 _gwt_unanswered=0
-typeset -g _gwt_hues_key=
-typeset -ga _gwt_hues
+typeset -g _gwt_bg_sent=0       # 1 while our background is on screen
+typeset -g _gwt_settings=       # the settings as last read, to notice changes
+typeset -g _gwt_strength= _gwt_set_base=
+typeset -ga _gwt_palette _gwt_hues
 
 # --- helpers ---------------------------------------------------------------
 
@@ -107,14 +110,73 @@ _gwt_hue_distance() {
 
 # Palette hues, computed once per palette instead of on every new project.
 _gwt_palette_hues() {
-  [[ $_gwt_hues_key == "${GHOSTTY_TINT_PALETTE[*]}" ]] && return
+  (( ${#_gwt_hues} )) && return
   local i
-  _gwt_hues=()
-  for (( i = 1; i <= ${#GHOSTTY_TINT_PALETTE}; i++ )); do
-    _gwt_hue ${GHOSTTY_TINT_PALETTE[i]#*:}
+  for (( i = 1; i <= ${#_gwt_palette}; i++ )); do
+    _gwt_hue ${_gwt_palette[i]#*:}
     _gwt_hues[i]=$REPLY
   done
-  _gwt_hues_key="${GHOSTTY_TINT_PALETTE[*]}"
+}
+
+# Turn #rrggbb, #rgb, or either without the # into #rrggbb. Returns 1 if $1 is
+# not a color. (#rrggbbaa is accepted too; the last two digits are dropped.)
+_gwt_color() {
+  local h=${1#\#}
+  [[ $h == *[^0-9a-fA-F]* ]] && return 1
+  case ${#h} in
+    3) h=${h[1]}${h[1]}${h[2]}${h[2]}${h[3]}${h[3]} ;;
+    6) ;;
+    8) h=${h[1,6]} ;;
+    *) return 1 ;;
+  esac
+  REPLY=\#$h
+}
+
+_gwt_warn() { print -ru2 -- "ghostty-window-tint: $1"; }
+
+# Check the settings and keep the usable values in _gwt_strength,
+# _gwt_set_base and _gwt_palette. Runs when the script loads and again when a
+# setting changes, so a mistake is reported once and not at every prompt.
+_gwt_read_settings() {
+  local now="$GHOSTTY_TINT_STRENGTH|$GHOSTTY_TINT_BASE|${GHOSTTY_TINT_PALETTE[*]}"
+  [[ $now == "$_gwt_settings" ]] && return
+  _gwt_settings=$now
+
+  local s=${GHOSTTY_TINT_STRENGTH:-0.12} old_base=$_gwt_set_base entry
+  if [[ ${${s#-}/.} == (|*[^0-9]*) ]]; then
+    _gwt_warn "GHOSTTY_TINT_STRENGTH='$s' is not a number like 0.12; using 0.12"
+    s=0.12
+  elif (( s < 0 || s > 1 )); then
+    (( s = s < 0 ? 0 : 1 ))
+    _gwt_warn "GHOSTTY_TINT_STRENGTH must be between 0 and 1; using $s"
+  fi
+  _gwt_strength=$s
+
+  _gwt_set_base=
+  if [[ -n $GHOSTTY_TINT_BASE ]]; then
+    if _gwt_color $GHOSTTY_TINT_BASE; then
+      _gwt_set_base=$REPLY
+    else
+      _gwt_warn "GHOSTTY_TINT_BASE='$GHOSTTY_TINT_BASE' is not a color like #1e1e2e; asking the terminal instead"
+    fi
+  fi
+
+  _gwt_palette=() _gwt_hues=()
+  for entry in $GHOSTTY_TINT_PALETTE; do
+    if _gwt_color "${entry#*:}"; then
+      _gwt_palette+=("${entry%%:*}:$REPLY")
+    else
+      _gwt_warn "skipping palette entry '$entry': it should look like rose:#fb7185"
+    fi
+  done
+  if (( ! ${#_gwt_palette} )); then
+    _gwt_warn "GHOSTTY_TINT_PALETTE has no usable colors; using the default palette"
+    _gwt_palette=($_gwt_default_palette)
+  fi
+
+  # Work out the color again. The answer from Ghostty stays valid.
+  _gwt_index= _gwt_bg=
+  [[ $_gwt_set_base == "$old_base" ]] || _gwt_base=
 }
 
 # Nearest git root above $1, stopping at $HOME. Falls back to $1 itself.
@@ -157,7 +219,7 @@ _gwt_index_for() {
     done
   fi
 
-  integer n=${#GHOSTTY_TINT_PALETTE} h i j
+  integer n=${#_gwt_palette} h i j
   _gwt_fnv1a $root; h=$REPLY
   integer pick=$(( h % n + 1 ))
   if (( ${#taken} > 0 && ${#taken} < n )); then
@@ -298,6 +360,7 @@ _gwt_late_reply() {
 # runs would echo the reply onto the screen. Returns 1 if the background is
 # not known yet; the project and color are always set.
 _gwt_update() {
+  _gwt_read_settings
   if [[ $PWD != $_gwt_pwd || -z $_gwt_index ]]; then
     _gwt_pwd=$PWD
     _gwt_project_root $PWD
@@ -310,8 +373,8 @@ _gwt_update() {
   fi
   [[ -n $_gwt_bg ]] && return 0
   if [[ -z $_gwt_base ]]; then
-    if [[ -n $GHOSTTY_TINT_BASE ]]; then
-      _gwt_base=$GHOSTTY_TINT_BASE
+    if [[ -n $_gwt_set_base ]]; then
+      _gwt_base=$_gwt_set_base
     elif [[ $1 != query ]] || (( _gwt_unanswered >= 2 )); then
       return 1   # a terminal that ignored the question twice won't answer
     elif _gwt_query_base; then
@@ -320,7 +383,7 @@ _gwt_update() {
       return 1
     fi
   fi
-  _gwt_mix $_gwt_base ${GHOSTTY_TINT_PALETTE[_gwt_index]#*:} $GHOSTTY_TINT_STRENGTH
+  _gwt_mix $_gwt_base ${_gwt_palette[_gwt_index]#*:} $_gwt_strength
   _gwt_bg=$REPLY
 }
 
@@ -329,10 +392,16 @@ _gwt_apply() {
   # Re-sent on every prompt so the tint comes back after a program resets colors.
   # If the background is not known it is left alone: a guess could put a dark
   # background under a light theme's dark text.
-  if _gwt_update $1 && (( GHOSTTY_TINT_STRENGTH > 0 )); then
+  if ! _gwt_update $1; then
+    :
+  elif (( _gwt_strength > 0 )); then
     printf '\e]11;%s\e\\' $_gwt_bg
+    _gwt_bg_sent=1
+  elif (( _gwt_bg_sent )); then
+    printf '\e]111\e\\'   # the strength was just set to 0
+    _gwt_bg_sent=0
   fi
-  printf '\e]12;%s\e\\' ${GHOSTTY_TINT_PALETTE[_gwt_index]#*:}
+  printf '\e]12;%s\e\\' ${_gwt_palette[_gwt_index]#*:}
 }
 
 _gwt_precmd() {
@@ -363,7 +432,7 @@ ghostty-tint() {
   case $1 in
     status)
       _gwt_update
-      local entry=${GHOSTTY_TINT_PALETTE[_gwt_index]}
+      local entry=${_gwt_palette[_gwt_index]}
       print -r -- "${(U)entry%%:*}  ${entry#*:}  ${_gwt_root/#$HOME/~}"
       (( _gwt_enabled )) || print -r -- "(off in this shell)"
       (( _gwt_unanswered )) && [[ -z $_gwt_base ]] &&
@@ -376,7 +445,7 @@ ghostty-tint() {
       _gwt_apply
       ;;
     off)
-      _gwt_enabled=0
+      _gwt_enabled=0 _gwt_bg_sent=0
       # Ghostty keeps the last iCursorColor when the cursor color is reset
       # (OSC 112), so the border would stay. Set a gray cursor first (the
       # shader draws no border for gray), and reset it when the next command
@@ -396,6 +465,8 @@ ghostty-tint() {
       ;;
   esac
 }
+
+_gwt_read_settings
 
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd _gwt_precmd

@@ -286,6 +286,44 @@ check no-stdin-tints      1 "$(r seen $'\e]11;#')"
 # on and reset ask again: the theme may have changed since.
 session '' 'ghostty-tint on' 'ghostty-tint reset'
 check on-and-reset-ask-again 3 "$(asked)"
+
+# --- settings --------------------------------------------------------------
+
+color() { REPLY=bad; _gwt_color "$1"; print -r -- $REPLY; }
+check color-6    '#FB7185' "$(color '#FB7185')"
+check color-3    '#ff77aa' "$(color '#f7a')"
+check color-bare '#fb7185' "$(color fb7185)"
+check color-8    '#fb7185' "$(color '#fb7185ff')"
+for c in '' red '#ff' '#zzzzzz' '#12345'; do check "color-bad-$c" bad "$(color $c)"; done
+
+# A bad setting is reported once, not at every prompt, and the rest still works.
+# $1 = name, $2 = the setting, $3 = the message (empty for none), $4 = the
+# background it should give.
+setting() {
+  session $2 'cd alpha' 'cd ../beta'
+  check $1-messages $(( ${#3} > 0 )) "$(r seen 'ghostty-window-tint: ')"
+  [[ $buf == *"$3"* && $buf != *_gwt_* ]]; check $1-text 0 $?
+  check $1-tinted 3 "$(r seen $'\e]11;#')"
+  [[ $buf == *$'\e]11;'$4* ]]; check $1-color 0 $?
+}
+one='GHOSTTY_TINT_PALETTE=(rose:#ff0000);'   # one color, so the result is known
+setting base-short      "$one GHOSTTY_TINT_BASE='#fff'"     ''                     '#ffe0e0'
+setting base-name       "$one GHOSTTY_TINT_BASE=red"        "'red' is not a color" '#391a28'
+setting strength-high   "$one GHOSTTY_TINT_STRENGTH=2"      'between 0 and 1'      '#ff0000'
+setting strength-comma  "$one GHOSTTY_TINT_STRENGTH=0,12"   'not a number'         '#391a28'
+setting strength-text   "$one GHOSTTY_TINT_STRENGTH=12%"    'not a number'         '#391a28'
+setting palette-short   'GHOSTTY_TINT_PALETTE=(rose:#f00)'  ''                     '#391a28'
+setting palette-no-hash 'GHOSTTY_TINT_PALETTE=(rose:ff0000)' ''                    '#391a28'
+setting palette-bad     'GHOSTTY_TINT_PALETTE=(rose:zzz x:#f00)' "'rose:zzz'"      '#391a28'
+setting palette-empty   'GHOSTTY_TINT_PALETTE=()'           'default palette'
+session 'GHOSTTY_TINT_PALETTE=(rose:ff0000)'
+[[ $buf == *$'\e]12;#ff0000\e\\'* ]]; check palette-no-hash-cursor 0 $?
+
+# Setting the strength to 0 in a running shell gives the background back, once.
+session '' 'GHOSTTY_TINT_STRENGTH=0' : 'GHOSTTY_TINT_STRENGTH=0.12'
+check strength-0-live       2 "$(r seen $'\e]11;#')"
+check strength-0-restores   2 "$(r seen $'\e]111')"   # one of these belongs to the question
+check strength-0-asks-once  1 "$(asked)"
 cd $HOME
 
 rm -rf $TMP   # not an EXIT trap: zpty children would run it too
