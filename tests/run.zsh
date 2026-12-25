@@ -60,6 +60,9 @@ cd $HOME/code/beta
 out=$(_gwt_apply)
 [[ $out == *$'\e]11;#'* ]]; check osc11 0 $?
 [[ $out == *$'\e]12;#'* ]]; check osc12 0 $?
+# Every byte, for a known color: rose at 12% over #282c34.
+print -r -- $'1\t'$HOME/code/alpha > $GHOSTTY_TINT_STATE; cd $HOME/code/alpha
+check exact-sequences $'\e]11;#41343e\e\\\e]12;#fb7185\e\\' "$(_gwt_apply)"
 GHOSTTY_TINT_STRENGTH=0
 _gwt_pwd= _gwt_root=
 out=$(_gwt_apply)
@@ -94,8 +97,12 @@ check race-first-line-wins 7 "$(r _gwt_index_for /raced)"
 # next command, and nothing from the prompt hook while off.
 cd $HOME/code/alpha; _gwt_apply >/dev/null
 out=$(ghostty-tint off; print -n '|'; _gwt_apply; print -n '|'; _gwt_preexec; print -n '|'; _gwt_preexec)
+check off-forgets-background 0 "$(_gwt_bg_sent=1; ghostty-tint off >/dev/null; print $_gwt_bg_sent)"
 check off-sequence $'\e]111\e\\\e]12;#c8c8c8\e\\||\e]112\e\\|' "$out"
 ghostty-tint on >/dev/null; cd $HOME
+# On a light background the gray is dark.
+check off-gray-light '#3c3c3c' "$(_gwt_base='#f4f1ea'; r _gwt_neutral_gray)"
+check off-gray-middle '#3c3c3c' "$(_gwt_base='#a0a0a0'; r _gwt_neutral_gray)"
 
 # End to end in a real pty: the shell asks for the background, the "terminal"
 # answers, and keys typed before the answer end up on the command line.
@@ -227,6 +234,12 @@ session "alias print='print BAD' printf='printf BAD' rm='echo BAD' mkdir='mkdir 
 check aliases "$plain" "$(tints)"
 [[ $buf == *(BAD|created directory)* ]]; check aliases-unused 1 $?
 
+# off and on in a real shell: gray cursor, then the real reset when the next
+# command starts, then no tint until "on".
+session '' 'ghostty-tint off' 'print o''ne' 'ghostty-tint on' :
+[[ $buf == *$'\e]12;#c8c8c8\e\\'*READY*$'\e]112\e\\'*one*READY*$'\e]11;#'* ]]; check off-then-command 0 $?
+[[ ${${buf#*$'\e]12;#c8c8c8'}%%one*} == *$'\e]12;'* ]]; check off-stays-off 1 $?
+
 # The user's $REPLY, $match and exit status survive a prompt, and their
 # options are left as they were.
 session -a 'REPLY=mine match=(m) mbegin=(7)' 'setopt ksh_arrays no_clobber' 'cd alpha' \
@@ -246,6 +259,16 @@ check load-from-function "$plain" "$(tints)"
 zcompile "$TMP/my plugins/tint/tint.zsh"
 session -s "$TMP/my plugins/tint/tint.zsh" 'setopt extended_glob ksh_arrays' $two
 check load-compiled "$plain" "$(tints)"
+
+# Ways where there is no file of our own to load a second time. .zshrc must not
+# run twice, and what it sets later must stay.
+for how in "source <(cat $SCRIPT)" "eval \"\$(<$SCRIPT)\"" "$(<$SCRIPT)"; do
+  SOURCE_CMD=: session -a 'setopt no_clobber; print RC-RAN' "$how" $two 'print "<${options[clobber]}>"'
+  n=${${how%% *}/\#/pasted}
+  check load-$n-once 1 "$(r seen RC-RAN)"
+  check load-$n-tints 8 ${#${=$(tints)}}
+  [[ $buf == *'<off>'* && $buf != *(_gwt_|parse\ error|not\ found)* ]]; check load-$n-quiet 0 $?
+done
 
 # --- the state file --------------------------------------------------------
 
@@ -314,6 +337,11 @@ done
 for i in {1..12}; do exec {fd}<>$TMP/go/$i; print go >&$fd; done
 for i in {1..200}; do [[ -f $S && $(wc -l < $S) -ge 12 ]] && break; sleep 0.01; done
 check together-distinct 12 "$(cut -f1 $S | sort -u | wc -l | tr -d ' ')"
+
+# If the lock never comes (some network disks), only the first project waits.
+out=$(disable zsystem; zsystem() { return 1 }; tries=0; zselect() { (( tries++ )) }
+  _gwt_index_for /nolock/1; print -n "$tries "; tries=0; _gwt_index_for /nolock/2; print $tries)
+check no-lock-waits-once '50 1' "$out"
 
 # --- the background question -----------------------------------------------
 
@@ -392,6 +420,9 @@ session '' 'GHOSTTY_TINT_STRENGTH=0' : 'GHOSTTY_TINT_STRENGTH=0.12'
 check strength-0-live       2 "$(r seen $'\e]11;#')"
 check strength-0-restores   2 "$(r seen $'\e]111')"   # one of these belongs to the question
 check strength-0-asks-once  1 "$(asked)"
+# So does a new background.
+session "$one GHOSTTY_TINT_BASE='#ffffff'" "GHOSTTY_TINT_BASE='#000000'"
+[[ $buf == *$'\e]11;#ffe0e0\e\\'*$'\e]11;#1f0000\e\\'* ]]; check base-live 0 $?
 cd $HOME
 
 # --- commands --------------------------------------------------------------
@@ -408,6 +439,7 @@ for args in 'reset --help' 'reset now' 'nonsense' ''; do
 done
 check bad-args-reset-nothing $'5\t/keep' "$(<$S)"
 for args in -h --help help; do [[ "$(ghostty-tint $args)" == usage* ]]; check "help$args" 0 $?; done
+check completion 'status reset off on|' "$(compadd() { print -n -- "$@" }; CURRENT=2 _gwt_complete; print -n '|'; CURRENT=3 _gwt_complete)"
 ghostty-tint reset >/dev/null; [[ -e $S ]] && [[ "$(<$S)" == */keep* ]]; check reset-forgets 1 $?
 
 # --- where it loads --------------------------------------------------------
