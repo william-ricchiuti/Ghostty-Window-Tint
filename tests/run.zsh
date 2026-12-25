@@ -27,7 +27,7 @@ check() {  # name expected actual
 r() { "$@"; print -r -- "$REPLY"; }  # run a REPLY-returning helper, print the result
 
 check fnv1a           440920331                  "$(r _gwt_fnv1a abc)"
-check hue-red         0.0000                     "$(r _gwt_hue '#ff0000')"
+check hue-red         0                          "$(r _gwt_hue '#ff0000')"
 check hue-sky         198.4375                   "$(r _gwt_hue '#38bdf8')"
 check hue-distance    20.0000                    "$(r _gwt_hue_distance 350 10)"
 check mix-zero        '#282c34'                  "$(r _gwt_mix '#282c34' '#fb7185' 0)"
@@ -246,6 +246,74 @@ check load-from-function "$plain" "$(tints)"
 zcompile "$TMP/my plugins/tint/tint.zsh"
 session -s "$TMP/my plugins/tint/tint.zsh" 'setopt extended_glob ksh_arrays' $two
 check load-compiled "$plain" "$(tints)"
+
+# --- the state file --------------------------------------------------------
+
+S=$GHOSTTY_TINT_STATE
+slots() { local d; for d in "$@"; do _gwt_index_for $d; print -n -- "$REPLY "; done; }
+fill() { rm -f $S; for i in {1..12}; do print -r -- "$i"$'\t'"$TMP/full/p$i" >> $S; done; }
+mkdir -p $TMP/full/p{1..12} $TMP/new/{1..12}
+
+# The picks for these 12 paths must never change: people know their projects
+# by these colors.
+rm -f $S
+check first-12-unchanged '12 5 9 4 2 11 8 1 10 3 6 7 ' "$(slots /work/p{1..12})"
+
+# With all 12 taken by folders that exist, the next ones share the least used.
+fill
+idx=($(slots $TMP/new/{1..12}))
+uniq=(${(u)idx})
+check full-shares-evenly 12 "${#uniq}"
+# Folders that are gone give their color to new projects, but keep it
+# themselves in case they come back.
+fill; rmdir $TMP/full/p4 $TMP/full/p9
+idx=($(slots $TMP/new/{1..2}))
+check deleted-folders-reused '4 9' "${(on)idx}"
+check deleted-folder-keeps-color 4 "$(r _gwt_index_for $TMP/full/p4)"
+# A free color comes first, even if there are deleted folders.
+rm -f $S; for i in {1..11}; do print -r -- "$i"$'\t'/gone/$i >> $S; done
+check free-color-first 12 "$(r _gwt_index_for /new/1)"
+
+# A saved index that doesn't fit the palette (it was shorter, or the file is
+# damaged): the project gets a new one, and its old one with the old palette.
+print -r -- $'12\t/kept\nabc\t/broken\n\n0\t/zero' > $S
+old_palette=($GHOSTTY_TINT_PALETTE)
+GHOSTTY_TINT_PALETTE=(rose:#fb7185 sky:#38bdf8 lime:#a3e635); _gwt_read_settings
+idx=($(slots /kept /broken /zero))
+check palette-shrunk-distinct '1 2 3' "${(on)idx}"
+check palette-shrunk-stable "$idx " "$(slots /kept /broken /zero)"
+GHOSTTY_TINT_PALETTE=($old_palette); _gwt_read_settings
+check palette-back 12 "$(r _gwt_index_for /kept)"
+
+# Evenly spaced hues, where rounding used to create ties. Expected picks are
+# from Wezterm-Window-Tint, which chooses the same way.
+rm -f $S
+GHOSTTY_TINT_PALETTE=(x:#{ff0000,ff4d00,ff9900,ffe600,ccff00,80ff00,33ff00,00ff1a,00ff66,00ffb3,00ffff,00b3ff,0066ff,001aff,3300ff,8000ff,cc00ff,ff00e6,ff0099,ff004c}); _gwt_read_settings
+check hue-ties '10 20 15 5 18 8 3 13 12 7 16 19 2 4 1 14 11 9 6 17 ' "$(slots /p{1..20})"
+GHOSTTY_TINT_PALETTE=($old_palette); _gwt_read_settings
+
+# Odd paths are found again: same index, no extra line.
+odd=($'/new\nline' $'/tab\there' '/[x]*' '/a\b' "/q'\"" '/ü日' '/(a|b)~#' '/-n')
+rm -f $S; idx=($(slots $odd))
+check odd-paths-stable "$idx " "$(slots $odd)"
+check odd-paths-lines ${#odd} "$(wc -l < $S | tr -d ' ')"
+check tab-path-not-suffix 1 "$(print -r -- $'3\t/tab\t/here' > $S; _gwt_lookup /here; print $?)"
+
+# A state file that can't be used is no reason for errors at the prompt.
+for bad in $HOME/notes /dev/null/x; do
+  session "GHOSTTY_TINT_STATE=$bad" 'cd alpha' 'cd ../beta'
+  check "unusable-state-quiet-$bad" 1 "$([[ $buf == *(_gwt_|directory)* ]]; print $?)"
+  check "unusable-state-tinted-$bad" 3 "$(r seen $'\e]11;#')"
+done
+
+# Shells that start together in new projects get different colors.
+rm -f $S; mkdir -p $TMP/go; mkfifo $TMP/go/{1..12}
+for i in {1..12}; do
+  ( read < $TMP/go/$i; _gwt_index_for /together/$i ) &!
+done
+for i in {1..12}; do exec {fd}<>$TMP/go/$i; print go >&$fd; done
+for i in {1..200}; do [[ -f $S && $(wc -l < $S) -ge 12 ]] && break; sleep 0.01; done
+check together-distinct 12 "$(cut -f1 $S | sort -u | wc -l | tr -d ' ')"
 
 # --- the background question -----------------------------------------------
 

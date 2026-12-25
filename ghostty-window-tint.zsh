@@ -67,9 +67,11 @@ typeset -ga _gwt_default_palette=(
 
 typeset -g _gwt_enabled=1 _gwt_pwd= _gwt_root= _gwt_index= _gwt_base= _gwt_bg=
 typeset -g _gwt_cursor_reset_pending=0 _gwt_unanswered=0
+typeset -g _gwt_no_lock=0       # 1 after waiting for the lock in vain
 typeset -g _gwt_bg_sent=0       # 1 while our background is on screen
 typeset -g _gwt_settings=       # the settings as last read, to notice changes
 typeset -g _gwt_strength= _gwt_set_base=
+typeset -g _gwt_valid=          # pattern for a usable index, like <1-12>
 typeset -ga _gwt_palette _gwt_hues
 
 # --- helpers ---------------------------------------------------------------
@@ -85,21 +87,24 @@ _gwt_fnv1a() {
   REPLY=$(( [#10] h ))
 }
 
-_gwt_hue() {  # #rrggbb -> hue in degrees (4 decimals)
+# #rrggbb -> hue in degrees. Not rounded: rounding can turn two almost equal
+# distances into a tie and change which color is picked.
+_gwt_hue() {
   local hex=${1#\#}
   float r=$(( 0x${hex[1,2]} / 255.0 )) g=$(( 0x${hex[3,4]} / 255.0 )) b=$(( 0x${hex[5,6]} / 255.0 ))
   float mx=$(( r > g ? (r > b ? r : b) : (g > b ? g : b) ))
   float mn=$(( r < g ? (r < b ? r : b) : (g < b ? g : b) ))
   float d=$(( mx - mn )) h=0
-  if (( d == 0 )); then REPLY=0.0000; return; fi
+  if (( d == 0 )); then REPLY=0; return; fi
   if (( mx == r )); then
-    h=$(( fmod((g - b) / d + 6.0, 6.0) ))
+    h=$(( (g - b) / d ))
+    (( h < 0 )) && (( h += 6 ))
   elif (( mx == g )); then
     h=$(( (b - r) / d + 2 ))
   else
     h=$(( (r - g) / d + 4 ))
   fi
-  printf -v REPLY '%.4f' $(( fmod(h * 60.0, 360.0) ))
+  printf -v REPLY '%.17g' $(( fmod(h * 60.0, 360.0) ))
 }
 
 _gwt_hue_distance() {
@@ -174,6 +179,8 @@ _gwt_read_settings() {
     _gwt_palette=($_gwt_default_palette)
   fi
 
+  _gwt_valid="<1-${#_gwt_palette}>"
+
   # Work out the color again. The answer from Ghostty stays valid.
   _gwt_index= _gwt_bg=
   [[ $_gwt_set_base == "$old_base" ]] || _gwt_base=
@@ -192,64 +199,113 @@ _gwt_project_root() {
   REPLY=${dir:-/}
 }
 
+# The state file has one line per project: palette index, tab, path. (A newline
+# in a path is written as \n.) Lines are only ever added. An index that doesn't
+# fit the current palette is skipped, as if the project were new, so the
+# project gets a second line; its old color returns with the old palette.
+
 # Assigned palette index for $1 from the state file, or empty. The first line
-# for a root wins, so shells that raced to add the same project still agree.
+# for a root wins, so all shells agree.
 _gwt_lookup() {
-  local root=$1 line
+  local key=${1//$'\n'/\\n}
+  local -a lines
   REPLY=
-  [[ -r $GHOSTTY_TINT_STATE ]] || return 1
-  for line in "${(@f)$(<$GHOSTTY_TINT_STATE)}"; do
-    [[ ${line#*$'\t'} == $root ]] && { REPLY=${line%%$'\t'*}; return 0; }
-  done
-  return 1
+  [[ -f $GHOSTTY_TINT_STATE && -r $GHOSTTY_TINT_STATE ]] || return 1
+  lines=(${(M)${(f)"$(<$GHOSTTY_TINT_STATE)"}:#${~_gwt_valid}$'\t'$key})
+  (( ${#lines} )) || return 1
+  REPLY=${lines[1]%%$'\t'*}
 }
 
 # Palette index (1-based) for a project root, shared across all shells through
 # the state file. The first N projects get N different colors, each one as far
 # in hue as possible from the colors already taken.
 _gwt_index_for() {
-  local root=$1 line idx
-  local -A taken
-  if [[ -r $GHOSTTY_TINT_STATE ]]; then
-    for line in "${(@f)$(<$GHOSTTY_TINT_STATE)}"; do
-      [[ $line == *$'\t'* ]] || continue
+  _gwt_lookup $1 && return
+
+  # One shell at a time from here on, or shells that start together would pick
+  # the same color. Give up after half a second: a color clash is better than
+  # a stuck prompt. After that, try only once per project, as locks may not work
+  # on this disk at all.
+  local lock=$GHOSTTY_TINT_STATE.lock fd=
+  integer try
+  [[ -d ${lock:h} ]] || command mkdir -p -- ${lock:h} 2>/dev/null
+  if zmodload zsh/system 2>/dev/null && { : >> $lock } 2>/dev/null; then
+    for (( try = 0; try < (_gwt_no_lock ? 1 : 50); try++ )); do
+      zsystem flock -t 0 -f fd $lock 2>/dev/null && break
+      zselect -t 1   # 10 ms
+    done
+    [[ -n $fd ]]; _gwt_no_lock=$?
+  fi
+  {
+    if ! _gwt_lookup $1; then
+      _gwt_pick $1
+      local pick=$REPLY
+      # If this can't be written, this shell still has a color.
+      { print -r -- "$pick"$'\t'"${1//$'\n'/\\n}" >> $GHOSTTY_TINT_STATE } 2>/dev/null
+      # Without the lock, another shell may have added this root just now.
+      _gwt_lookup $1 || REPLY=$pick
+    fi
+  } always {
+    [[ -n $fd ]] && zsystem flock -u $fd
+  }
+}
+
+# Choose a palette index for a new project root.
+_gwt_pick() {
+  local line idx
+  local -a lines best
+  local -A used   # index -> number of projects
+  integer n=${#_gwt_palette} h i j
+  _gwt_fnv1a $1; h=$REPLY
+
+  [[ -f $GHOSTTY_TINT_STATE && -r $GHOSTTY_TINT_STATE ]] &&
+    lines=(${(M)${(f)"$(<$GHOSTTY_TINT_STATE)"}:#${~_gwt_valid}$'\t'*})
+  for line in $lines; do
+    idx=${line%%$'\t'*}
+    (( used[$idx]++ ))
+  done
+  if (( ${#used} == n )); then
+    # Every color is taken: count again without the folders that are gone.
+    used=()
+    for line in $lines; do
       idx=${line%%$'\t'*}
-      [[ ${line#*$'\t'} == $root ]] && { REPLY=$idx; return; }
-      taken[$idx]=1
+      [[ -d ${line#*$'\t'} ]] && (( used[$idx]++ ))
     done
   fi
 
-  integer n=${#_gwt_palette} h i j
-  _gwt_fnv1a $root; h=$REPLY
-  integer pick=$(( h % n + 1 ))
-  if (( ${#taken} > 0 && ${#taken} < n )); then
-    _gwt_palette_hues
-    local -a best
-    float best_score=-1 min_d d
+  # Assign these with (( )): "$score" is printed with 10 digits only.
+  float best_score=-1 score d
+  if (( ${#used} == 0 )); then
+    REPLY=$(( h % n + 1 ))
+    return
+  elif (( ${#used} == n )); then
+    # Still all taken: share the color with the fewest projects.
     for (( i = 1; i <= n; i++ )); do
-      (( ${+taken[$i]} )) && continue
-      min_d=360
-      for j in ${(k)taken}; do
-        (( j < 1 || j > n )) && continue
-        d=$(( abs(_gwt_hues[i] - _gwt_hues[j]) ))
-        (( d > 180 )) && d=$(( 360 - d ))
-        (( d < min_d )) && min_d=$d
-      done
-      if (( min_d > best_score )); then
-        best_score=$min_d best=($i)
-      elif (( min_d == best_score )); then
+      score=$(( 1.0 / used[$i] ))
+      if (( score > best_score )); then
+        (( best_score = score )); best=($i)
+      elif (( score == best_score )); then
         best+=($i)
       fi
     done
-    (( ${#best} )) && pick=${best[$(( h % ${#best} + 1 ))]}
+  else
+    _gwt_palette_hues
+    for (( i = 1; i <= n; i++ )); do
+      (( ${+used[$i]} )) && continue
+      score=360
+      for j in ${(k)used}; do
+        d=$(( abs(_gwt_hues[i] - _gwt_hues[j]) ))
+        (( d > 180 )) && d=$(( 360 - d ))
+        (( d < score )) && (( score = d ))
+      done
+      if (( score > best_score )); then
+        (( best_score = score )); best=($i)
+      elif (( score == best_score )); then
+        best+=($i)
+      fi
+    done
   fi
-
-  [[ -d ${GHOSTTY_TINT_STATE:h} ]] || command mkdir -p -- ${GHOSTTY_TINT_STATE:h} 2>/dev/null
-  print -r -- "$pick"$'\t'"$root" >> $GHOSTTY_TINT_STATE 2>/dev/null
-  # Another shell may have added this root at the same moment; use its line
-  # if it came first.
-  _gwt_lookup $root && return
-  REPLY=$pick
+  REPLY=${best[$(( h % ${#best} + 1 ))]}
 }
 
 _gwt_mix() {  # base accent t -> #rrggbb
