@@ -27,9 +27,8 @@ check() {  # name expected actual
 r() { "$@"; print -r -- "$REPLY"; }  # run a REPLY-returning helper, print the result
 
 check fnv1a           440920331                  "$(r _gwt_fnv1a abc)"
-check hue-red         0                          "$(r _gwt_hue '#ff0000')"
+check hue-red         0.                         "$(r _gwt_hue '#ff0000')"
 check hue-sky         198.4375                   "$(r _gwt_hue '#38bdf8')"
-check hue-distance    20.0000                    "$(r _gwt_hue_distance 350 10)"
 check mix-zero        '#282c34'                  "$(r _gwt_mix '#282c34' '#fb7185' 0)"
 check mix-one         '#fb7185'                  "$(r _gwt_mix '#282c34' '#fb7185' 1)"
 check mix-012         '#41343e'                  "$(r _gwt_mix '#282c34' '#fb7185' 0.12)"
@@ -58,6 +57,19 @@ rm -f $GHOSTTY_TINT_STATE; idx=()
 for i in {1..12}; do idx+=$(r _gwt_index_for /p$i); done
 uniq=(${(u)idx})
 check distinct-12     12                         "${#uniq}"
+
+# In a language with a decimal comma (German, French, ...) every new project
+# failed with "division by zero". macOS has de_DE; on Linux, build it if possible.
+[[ $OSTYPE == darwin* ]] || { mkdir $TMP/loc; localedef -i de_DE -f UTF-8 $TMP/loc/de_DE.UTF-8 } &>/dev/null
+[[ -d $TMP/loc/de_DE.UTF-8 ]] && export LOCPATH=$TMP/loc
+comma=$(LC_ALL=de_DE.UTF-8; printf '%.1f' 1.5 2>/dev/null)
+if [[ $comma == 1,5 ]]; then
+  picks() { rm -f $GHOSTTY_TINT_STATE; _gwt_hues=(); for i in {1..12}; do r _gwt_index_for /p$i; done }
+  check decimal-comma "$(LC_ALL=C; picks 2>&1)" "$(LC_ALL=de_DE.UTF-8; picks 2>&1)"
+else
+  print "skipped decimal-comma: no de_DE.UTF-8 here"
+fi
+unset LOCPATH
 
 # Escape sequences emitted at the prompt.
 cd $HOME/code/beta

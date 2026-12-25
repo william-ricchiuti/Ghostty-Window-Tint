@@ -114,13 +114,9 @@ _gwt_hue() {
   else
     h=$(( (r - g) / d + 4 ))
   fi
-  printf -v REPLY '%.17g' $(( fmod(h * 60.0, 360.0) ))
-}
-
-_gwt_hue_distance() {
-  float d=$(( abs($1 - $2) ))
-  (( d > 180 )) && d=$(( 360 - d ))
-  printf -v REPLY '%.4f' $d
+  # Not with printf: it writes a decimal comma where the language uses one
+  # (German, French, ...), and zsh can't calculate with that.
+  REPLY=$(( fmod(h * 60.0, 360.0) ))
 }
 
 # Palette hues, computed once per palette instead of on every new project.
