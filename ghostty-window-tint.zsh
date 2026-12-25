@@ -279,7 +279,8 @@ _gwt_pick() {
     used=()
     for line in $lines; do
       idx=${line%%$'\t'*}
-      [[ -d ${line#*$'\t'} ]] && (( used[$idx]++ ))
+      # Looking at a network disk that went away would hang the prompt.
+      [[ ${line#*$'\t'} == /Volumes/* || -d ${line#*$'\t'} ]] && (( used[$idx]++ ))
     done
   fi
 

@@ -219,8 +219,9 @@ C and D, and 5% for C with vsync off.
 - Every folder you stop in counts as a project, also outside a repo (`~`,
   Downloads), and so does each worktree and submodule.
 - When all 12 are taken, a new project gets a color of a folder that no longer
-  exists, or else the color used by the fewest projects. Run `ghostty-tint reset`
-  to start over.
+  exists, or else the color used by the fewest projects. Folders under `/Volumes`
+  always count as existing, because a network disk that went away would hang the
+  prompt. Run `ghostty-tint reset` to start over.
 
 ## Known limitations
 

@@ -295,6 +295,12 @@ fill; rmdir $TMP/full/p4 $TMP/full/p9
 idx=($(slots $TMP/new/{1..2}))
 check deleted-folders-reused '4 9' "${(on)idx}"
 check deleted-folder-keeps-color 4 "$(r _gwt_index_for $TMP/full/p4)"
+# Folders under /Volumes are not looked at: a network disk that went away would
+# hang the prompt. They count as still there.
+mkdir -p $TMP/full/p{4,9}; rm -f $S
+for i in {1..11}; do print -r -- "$i"$'\t'"/Volumes/nas/p$i" >> $S; done
+print -r -- $'12\t/gone/p12' >> $S
+check volumes-count-as-there 12 "$(r _gwt_index_for $TMP/new/1)"
 # A free color comes first, even if there are deleted folders.
 rm -f $S; for i in {1..11}; do print -r -- "$i"$'\t'/gone/$i >> $S; done
 check free-color-first 12 "$(r _gwt_index_for /new/1)"
