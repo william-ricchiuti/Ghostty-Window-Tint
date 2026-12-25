@@ -167,7 +167,8 @@ asked() { r seen $'\e]11;?'; }
 # session [-r reply] [-s script] [-a after] before line...
 # Starts an interactive zsh whose .zshrc runs $before, sources the script and
 # then runs $after. This test plays the terminal: it answers the background
-# question with $reply (default: a dark background; "none" = stay silent),
+# question with $reply (default: a dark background; "none" = stay silent; at a
+# "|" it pauses),
 # waits for each prompt, and types each line. Everything the shell wrote ends
 # up in $buf.
 session() {
@@ -200,7 +201,8 @@ $after" > $zd/.zshrc
         (( answered++ ))
         [[ $reply == $'\x03' ]] && { zpty -w -n sess $reply; reply=$dark; }
         sleep ${SLOW:-0}
-        zpty -w -n sess $reply
+        zpty -w -n sess ${reply%%\|*}
+        [[ $reply == *\|* ]] && { sleep 0.25; zpty -w -n sess ${reply#*\|}; }
       fi
       seen READY; (( REPLY >= prompts )) && break
     done
@@ -365,6 +367,21 @@ check silent-asks-twice     2  "$(asked)"
 # A late answer is used, and doesn't end up on the command line.
 SLOW=0.5 session '' : 'print -r -- "<$_gwt_base>"'
 [[ $buf == *'<#1e1e2e>'* && $buf != *(not\ found|11\;rgb)* ]]; check late-answer 0 $?
+check late-answer-redraws 3 "$(r seen $'\e]11;#')"   # by itself, then at two prompts
+
+# The key binding for it is gone once it is used or a command starts, and your
+# own binding for those keys is back.
+keys='bindkey -M vicmd "\e]11;" beep; bindkey -s -M viins "\e]11;" abc'
+show='for m in emacs viins vicmd; do bindkey -M $m "\e]11;"; done'
+want=$'"^[]11;" undefined-key\n"^[]11;" "abc"\n"^[]11;" beep'
+session -r none $keys $show
+[[ ${buf//$'\r'/} == *$want* ]]; check late-binding-gone-after-command 0 $?
+SLOW=0.5 session "$keys; show() { $show }; zle -N show; bindkey ^T show" $'\x14'
+[[ ${buf//$'\r'/} == *$want* ]]; check late-binding-gone-after-use 0 $?
+
+# An answer cut in two by the time limit is read to the end.
+SLOW=0.15 session -r $'\e]11;rgb:1e1e/1|e1e/2e2e\e\\' '' 'print "<$_gwt_base>"'
+[[ $buf == *'<#1e1e2e>'* && $buf != *11\;rgb* ]]; check split-answer 0 $?
 
 # Keys pressed during the question: "l", Up, "x", Backspace, "s" becomes "ls",
 # and the line typed here continues it. The answer is still read after Ctrl-C.
@@ -375,13 +392,22 @@ SLOW=0.1 session -r $'\x03' '' 'print "<$_gwt_base>"'
 
 # Powerlevel10k's instant prompt points stdin at /dev/null until after the
 # first prompt hook. The shell must ask at the next prompt instead of guessing.
-session -a 'exec {in}<&0 </dev/null; fix() { [[ -t 0 ]] || exec <&$in }; precmd_functions+=(fix)' '' 'cd alpha'
-check no-stdin-asks-later 1 "$(asked)"
-check no-stdin-tints      1 "$(r seen $'\e]11;#')"
+# The second one is a stdin that has nothing to read yet.
+for from in /dev/null '<(sleep 2)'; do
+  session -a "exec {in}<&0 <$from; fix() { [[ -t 0 ]] || exec <&\$in }; precmd_functions+=(fix)" '' 'cd alpha'
+  check "no-stdin-asks-later-$from" 1 "$(asked)"
+  check "no-stdin-tints-$from"      1 "$(r seen $'\e]11;#')"
+done
 
 # on and reset ask again: the theme may have changed since.
 session '' 'ghostty-tint on' 'ghostty-tint reset'
 check on-and-reset-ask-again 3 "$(asked)"
+session -r none '' : : 'ghostty-tint on'
+check on-asks-a-silent-terminal-again 3 "$(asked)"
+
+# A terminal that doesn't answer holds up the prompt for 0.3 seconds, not more.
+session -r none -a 'zmodload zsh/datetime; float t=$EPOCHREALTIME; _gwt_query_base; print "<$(( EPOCHREALTIME - t < 1 ))>"' ''
+[[ $buf == *'<1>'* ]]; check silent-is-short 0 $?
 
 # --- settings --------------------------------------------------------------
 

@@ -82,6 +82,7 @@ typeset -g _gwt_settings=       # the settings as last read, to notice changes
 typeset -g _gwt_strength= _gwt_set_base=
 typeset -g _gwt_valid=          # pattern for a usable index, like <1-12>
 typeset -ga _gwt_palette _gwt_hues
+typeset -gA _gwt_old_keys       # what our key binding replaced, per keymap
 
 # --- helpers ---------------------------------------------------------------
 
@@ -391,20 +392,42 @@ _gwt_query_base() {
     read -rs -t $left -k 1 "c?$question" < /dev/tty || break
     question=
     resp+=$c
+    [[ $resp == *$'\e]11;' ]] && (( end += 0.3 ))   # it has started: let it finish
     [[ $resp == *$'\e]11;'*($'\a'|$'\e\\') ]] && break
   done
   _gwt_typeahead "$resp"
   _gwt_clean_typed "$REPLY"
   [[ -n $REPLY ]] && print -z -- "$REPLY"
-  _gwt_parse_osc11 "$resp" && return 0
+  if _gwt_parse_osc11 "$resp"; then
+    # This may have been the answer to an earlier question; one more is coming.
+    (( _gwt_unanswered )) && _gwt_catch_late
+    return 0
+  fi
 
-  # The answer may still come (slow SSH, busy machine). It would then arrive as
-  # if it were typed, so catch it with a key binding.
+  # The answer may still come (slow SSH, busy machine).
   (( _gwt_unanswered++ ))
+  _gwt_catch_late
+  return 1
+}
+
+# A late answer arrives as if it were typed, so catch it with a key binding.
+# It is removed again as soon as it is used or a command starts: while it is
+# there, a lone Escape can take longer to work in vi mode.
+_gwt_catch_late() {
+  (( ${#_gwt_old_keys} )) && return
   local map
   zle -N _gwt_late_reply
-  for map in emacs viins vicmd; do bindkey -M $map '\e]11;' _gwt_late_reply; done
-  return 1
+  for map in emacs viins vicmd; do
+    # The command that puts back what was there ("undefined-key" if nothing).
+    _gwt_old_keys[$map]=$(bindkey -M $map -L '\e]11;')
+    bindkey -M $map '\e]11;' _gwt_late_reply
+  done
+}
+
+_gwt_stop_catching() {
+  local map
+  for map in ${(k)_gwt_old_keys}; do eval "${_gwt_old_keys[$map]}"; done
+  _gwt_old_keys=()
 }
 
 # The line editor just read the start of a late answer: read the rest and use it.
@@ -414,6 +437,7 @@ _gwt_late_reply() {
     resp+=$c
     [[ $resp == *($'\a'|$'\e\\') ]] && break
   done
+  _gwt_stop_catching
   if [[ -z $_gwt_base ]] && _gwt_parse_osc11 "$resp"; then
     _gwt_base=$REPLY
     _gwt_apply > /dev/tty
@@ -489,6 +513,7 @@ _gwt_neutral_gray() {
 }
 
 _gwt_preexec() {
+  _gwt_stop_catching
   (( _gwt_cursor_reset_pending )) || return 0
   _gwt_cursor_reset_pending=0
   printf '\e]112\e\\'
