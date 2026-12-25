@@ -152,6 +152,93 @@ for i in {1..100}; do zpty -r -t gwt3 chunk 2>/dev/null && buf+=$chunk; [[ $buf 
 [[ $buf == *'~/code/beta'* && $buf == *'BG=[] END'* ]]; check status-without-base 0 $?
 zpty -d gwt3
 
+# --- a real shell with a real .zshrc ---------------------------------------
+
+# session [-r reply] [-s script] [-a after] before line...
+# Starts an interactive zsh whose .zshrc runs $before, sources the script and
+# then runs $after. This test plays the terminal: it answers the background
+# question with $reply (default: a dark background; "none" = stay silent),
+# waits for each prompt, and types each line. Everything the shell wrote ends
+# up in $buf.
+session() {
+  local reply=$'\e]11;rgb:1e1e/1e1e/2e2e\e\\' script=$SCRIPT after= opt OPTARG OPTIND=1
+  while getopts r:s:a: opt; do
+    case $opt in
+      r) reply=$OPTARG ;;
+      s) script=$OPTARG ;;
+      a) after=$OPTARG ;;
+    esac
+  done
+  shift $(( OPTIND - 1 ))
+  local zd=$(mktemp -d $TMP/zd.XXXX) chunk line
+  print -r -- "unsetopt promptsp; unset zle_bracketed_paste
+PROMPT='[%?]READY '
+$1
+${SOURCE_CMD:-source} ${(q)script}
+$after" > $zd/.zshrc
+  shift
+  integer prompts=0 answered=0 i
+  buf=
+  zpty -b sess "env -u GHOSTTY_TINT_BASE HOME=$HOME ZDOTDIR=$zd TERM=xterm-256color GHOSTTY_TINT_FORCE=1 GHOSTTY_TINT_STATE=$zd/state zsh -d -i"
+  for line in "$@" ''; do
+    (( prompts++ ))
+    for i in {1..300}; do
+      zpty -r -t sess chunk 2>/dev/null && buf+=$chunk || sleep 0.005
+      if [[ $reply != none ]] && (( ${#${(@M)${(s:?:)buf}:#*$'\e]11;'}} > answered )); then
+        (( answered++ )); zpty -w -n sess $reply
+      fi
+      (( ${#${(@s:READY:)buf}} > prompts )) && break
+    done
+    [[ -n $line ]] && zpty -w sess $line
+  done
+  zpty -d sess
+}
+
+# These .zshrc settings change what the script's own code would mean. Whatever
+# is set, before or after the source line, the shell must start without errors
+# and tint both projects exactly as it does with no options set.
+cd $HOME/code
+two=('cd alpha' 'cd ../beta')
+session '' $two
+tints() { print -r -- ${(M)${(ps:\e:)buf}:#\]1[12];\#*}; }   # colors sent
+plain=$(tints)
+check session-tints 6 ${#${=plain}}
+for o in extended_glob ksh_arrays ksh_glob sh_glob no_unset no_clobber bash_rematch \
+         warn_create_global warn_nested_var glob_subst sh_word_split err_return posix_builtins; do
+  session "setopt $o" $two
+  check option-before-$o "$plain" "$(tints)"
+  [[ $buf == *(_gwt_|command\ not|window-tint.zsh:)* ]]; check option-before-quiet-$o 1 $?
+  session -a "setopt $o" '' $two
+  check option-after-$o "$plain" "$(tints)"
+  [[ $buf == *(_gwt_|command\ not|window-tint.zsh:)* ]]; check option-after-quiet-$o 1 $?
+done
+
+# Aliases for the commands the script uses must not end up inside it.
+session "alias print='print BAD' printf='printf BAD' rm='echo BAD' mkdir='mkdir -v' local='echo BAD'" $two
+check aliases "$plain" "$(tints)"
+[[ $buf == *(BAD|created directory)* ]]; check aliases-unused 1 $?
+
+# The user's $REPLY, $match and exit status survive a prompt, and their
+# options are left as they were.
+session -a 'REPLY=mine match=(m) mbegin=(7)' 'setopt ksh_arrays no_clobber' 'cd alpha' \
+  'print "<$REPLY ${match[0]} ${mbegin[0]} ${options[ksharrays]} ${options[clobber]} ${options[aliases]}>"' '(exit 3)'
+[[ $buf == *'<mine m 7 on off on>'* ]]; check user-variables-kept 0 $?
+[[ $buf == *'[3]READY '* ]]; check exit-status-kept 0 $?
+
+# Ways people load it: twice, by a path with spaces, through a symlink, from
+# inside a plugin manager's function, and compiled.
+mkdir -p "$TMP/my plugins/tint"; cp $SCRIPT "$TMP/my plugins/tint/tint.zsh"
+ln -s "$TMP/my plugins/tint/tint.zsh" $TMP/link.zsh
+session -s "$TMP/my plugins/tint/tint.zsh" '' $two;      check load-path-with-space "$plain" "$(tints)"
+session -s $TMP/link.zsh '' $two;                        check load-symlink "$plain" "$(tints)"
+session -a "source ${(q)SCRIPT}" '' $two;                check load-twice "$plain" "$(tints)"
+SOURCE_CMD=plug session 'plug() { setopt local_options ksh_arrays; builtin source "$1"; }' $two
+check load-from-function "$plain" "$(tints)"
+zcompile "$TMP/my plugins/tint/tint.zsh"
+session -s "$TMP/my plugins/tint/tint.zsh" 'setopt extended_glob ksh_arrays' $two
+check load-compiled "$plain" "$(tints)"
+cd $HOME
+
 rm -rf $TMP   # not an EXIT trap: zpty children would run it too
 print "passed $passes, failed $fails"
 (( fails == 0 ))

@@ -1,8 +1,8 @@
 # Ghostty Window Tint
 #
 # Project-aware window tinting for Ghostty, ported from Wezterm-Window-Tint.
-# Source this file from ~/.zshrc. On every prompt it finds the project for the
-# current directory (its git root, or the directory itself) and tells Ghostty:
+# Source this file from ~/.zshrc. On every prompt it finds the project (the
+# nearest folder with a .git, or the folder itself) and tells Ghostty:
 #
 #   OSC 11  background = your background blended with the project color. With
 #           Ghostty's default macOS titlebar ("transparent"), the titlebar
@@ -24,6 +24,27 @@
 # hook never forks a subshell.
 
 [[ -o interactive ]] || return 0
+
+# Your .zshrc may set options (extended_glob, ksh_arrays, noclobber, ...) or
+# aliases (print, rm, ...) that change what the code below means. So the file
+# loads itself a second time with zsh's own defaults. zsh then also uses those
+# defaults inside every function defined here, and your settings stay as they
+# are everywhere else.
+#
+# This only works if the file being read is this script. It is not with
+# "source <(...)" or when the text is pasted into .zshrc; it then loads once,
+# with your options. Hence the look at the first and last line.
+if [[ -z "${_gwt_loading-}" && -f "${(%):-%x}" && "$(<"${(%):-%x}")" == \
+      '# Ghostty Window Tint'*'add-zsh-hook preexec _gwt_preexec' ]]; then
+  typeset -g _gwt_loading="${(%):-%x}"
+  {
+    emulate zsh -o no_aliases -c 'builtin source "$_gwt_loading"'
+  } always {
+    unset _gwt_loading
+  }
+  return 0
+fi
+
 if [[ -z "$GHOSTTY_TINT_FORCE" ]]; then
   [[ "$TERM_PROGRAM" == ghostty || "$TERM" == xterm-ghostty ]] || return 0
   # Inside tmux, escape sequences need passthrough wrapping; not supported yet.
@@ -159,7 +180,7 @@ _gwt_index_for() {
     (( ${#best} )) && pick=${best[$(( h % ${#best} + 1 ))]}
   fi
 
-  [[ -d ${GHOSTTY_TINT_STATE:h} ]] || mkdir -p ${GHOSTTY_TINT_STATE:h} 2>/dev/null
+  [[ -d ${GHOSTTY_TINT_STATE:h} ]] || command mkdir -p -- ${GHOSTTY_TINT_STATE:h} 2>/dev/null
   print -r -- "$pick"$'\t'"$root" >> $GHOSTTY_TINT_STATE 2>/dev/null
   # Another shell may have added this root at the same moment; use its line
   # if it came first.
@@ -178,13 +199,19 @@ _gwt_mix() {  # base accent t -> #rrggbb
   REPLY=${(L)out}
 }
 
-# Parse an OSC 11 reply. Sets REPLY to #rrggbb, or returns 1.
+# Parse an OSC 11 reply (rgb:RRRR/GGGG/BBBB or rgb:RR/GG/BB). Sets REPLY to
+# #rrggbb, or returns 1.
 _gwt_parse_osc11() {
-  if [[ $1 =~ 'rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)' ]]; then
-    REPLY="#${(L)match[1][1,2]}${(L)match[2][1,2]}${(L)match[3][1,2]}"
-    return 0
-  fi
-  return 1
+  [[ $1 == *$'\e]11;rgb:'* ]] || return 1
+  local s=${1#*$'\e]11;rgb:'} part out=\#
+  local -a parts
+  parts=(${(s:/:)s%%[$'\a\e']*})
+  (( ${#parts} == 3 )) || return 1
+  for part in $parts; do
+    [[ ${#part} -ge 2 && $part != *[^0-9a-fA-F]* ]] || return 1
+    out+=${(L)part[1,2]}
+  done
+  REPLY=$out
 }
 
 # Split what was read from the terminal into the OSC 11 reply and anything the
@@ -260,7 +287,10 @@ _gwt_apply() {
   printf '\e]12;%s\e\\' ${GHOSTTY_TINT_PALETTE[_gwt_index]#*:}
 }
 
-_gwt_precmd() { _gwt_apply query; }
+_gwt_precmd() {
+  local REPLY   # helpers use it for results; keep the user's own $REPLY
+  _gwt_apply query
+}
 
 # A gray that reads as a normal cursor on the base background.
 _gwt_neutral_gray() {
@@ -276,6 +306,7 @@ _gwt_preexec() {
 }
 
 ghostty-tint() {
+  local REPLY
   case $1 in
     status)
       _gwt_update
@@ -284,7 +315,7 @@ ghostty-tint() {
       (( _gwt_enabled )) || print -r -- "(off in this shell)"
       ;;
     reset)
-      rm -f $GHOSTTY_TINT_STATE
+      command rm -f -- $GHOSTTY_TINT_STATE
       _gwt_pwd= _gwt_root= _gwt_index=
       _gwt_apply
       ;;
