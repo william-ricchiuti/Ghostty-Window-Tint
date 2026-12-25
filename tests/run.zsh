@@ -394,6 +394,41 @@ check strength-0-restores   2 "$(r seen $'\e]111')"   # one of these belongs to 
 check strength-0-asks-once  1 "$(asked)"
 cd $HOME
 
+# --- commands --------------------------------------------------------------
+
+mkdir -p $HOME-too/app; cd $HOME-too/app
+[[ "$(ghostty-tint status)" == *"  $HOME-too/app" ]]; check status-other-home 0 $?
+cd $HOME; [[ "$(ghostty-tint status)" == *'  ~' ]]; check status-home 0 $?
+mkdir -p $HOME/code/$'new\nline'; cd $HOME/code/$'new\nline'
+check status-one-line 1 "$(ghostty-tint status | wc -l | tr -d ' ')"; cd $HOME
+
+print -r -- $'5\t/keep' > $S
+for args in 'reset --help' 'reset now' 'nonsense' ''; do
+  ghostty-tint $=args >/dev/null 2>&1; check "args-rejected-$args" 1 $?
+done
+check bad-args-reset-nothing $'5\t/keep' "$(<$S)"
+for args in -h --help help; do [[ "$(ghostty-tint $args)" == usage* ]]; check "help$args" 0 $?; done
+ghostty-tint reset >/dev/null; [[ -e $S ]] && [[ "$(<$S)" == */keep* ]]; check reset-forgets 1 $?
+
+# --- where it loads --------------------------------------------------------
+
+loads() {  # settings... -> yes or no
+  env -u GHOSTTY_TINT_FORCE -u TMUX -u STY -u TERM_PROGRAM GHOSTTY_TINT_STATE=$TMP/loads "$@" \
+    zsh -f -i -c "source ${(q)SCRIPT}; (( \$+functions[ghostty-tint] )) && print yes || print no" 2>/dev/null
+}
+G=TERM_PROGRAM=ghostty
+check loads-ghostty            yes "$(loads $G TERM=xterm-ghostty)"
+check loads-ssh-terminfo       yes "$(loads TERM=xterm-ghostty)"
+check loads-custom-term        yes "$(loads $G TERM=xterm-256color)"
+check loads-force              yes "$(loads TERM=dumb TMUX=x GHOSTTY_TINT_FORCE=1)"
+check loads-not-tmux           no  "$(loads $G TERM=xterm-ghostty TMUX=x)"
+check loads-not-screen         no  "$(loads $G TERM=xterm-256color STY=1.x)"
+check loads-not-other          no  "$(loads TERM=xterm-256color)"
+for t in dumb screen-256color tmux-256color xterm-kitty alacritty linux; do
+  check loads-not-$t           no  "$(loads $G TERM=$t)"
+done
+check loads-not-in-scripts     no  "$(env $G TERM=xterm-ghostty zsh -f -c "source ${(q)SCRIPT}; (( \$+functions[ghostty-tint] )) && print yes || print no")"
+
 rm -rf $TMP   # not an EXIT trap: zpty children would run it too
 print "passed $passes, failed $fails"
 (( fails == 0 ))

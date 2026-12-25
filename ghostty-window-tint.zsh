@@ -47,9 +47,18 @@ if [[ -z "${_gwt_loading-}" && -f "${(%):-%x}" && "$(<"${(%):-%x}")" == \
 fi
 
 if [[ -z "$GHOSTTY_TINT_FORCE" ]]; then
-  [[ "$TERM_PROGRAM" == ghostty || "$TERM" == xterm-ghostty ]] || return 0
-  # Inside tmux, escape sequences need passthrough wrapping; not supported yet.
-  [[ -n "$TMUX" ]] && return 0
+  # TERM_PROGRAM is passed on to programs started from Ghostty, so another
+  # terminal opened from here has it too. TERM tells them apart: Ghostty uses
+  # xterm-ghostty, or xterm-256color for people who set that in their config.
+  case $TERM in
+    xterm-ghostty|ghostty) ;;
+    xterm-kitty) return 0 ;;
+    xterm*) [[ $TERM_PROGRAM == ghostty ]] || return 0 ;;
+    *) return 0 ;;
+  esac
+  # Inside tmux and screen, escape sequences need passthrough wrapping; not
+  # supported yet.
+  [[ -n $TMUX || -n $STY ]] && return 0
 fi
 
 zmodload zsh/mathfunc 2>/dev/null
@@ -485,11 +494,14 @@ _gwt_preexec() {
 
 ghostty-tint() {
   local REPLY
+  (( $# > 1 )) && set -- wrong   # "reset something" must not reset everything
   case $1 in
     status)
       _gwt_update
       local entry=${_gwt_palette[_gwt_index]}
-      print -r -- "${(U)entry%%:*}  ${entry#*:}  ${_gwt_root/#$HOME/~}"
+      local root=$_gwt_root
+      [[ -n $HOME && ( $root == $HOME || $root == $HOME/* ) ]] && root="~${root#$HOME}"
+      print -r -- "${(U)entry%%:*}  ${entry#*:}  ${(V)root}"
       (( _gwt_enabled )) || print -r -- "(off in this shell)"
       (( _gwt_unanswered )) && [[ -z $_gwt_base ]] &&
         print -r -- "(background not tinted: the terminal didn't say what it is; set GHOSTTY_TINT_BASE)"
@@ -515,12 +527,19 @@ ghostty-tint() {
       _gwt_forget
       _gwt_apply
       ;;
-    *)
+    -h|--help|help)
       print "usage: ghostty-tint status|reset|off|on"
+      ;;
+    *)
+      print -u2 "usage: ghostty-tint status|reset|off|on"
       return 1
       ;;
   esac
 }
+
+# Tab completion, if compinit ran before this file was sourced.
+_gwt_complete() { (( CURRENT == 2 )) && compadd status reset off on; }
+(( $+functions[compdef] )) && compdef _gwt_complete ghostty-tint
 
 _gwt_read_settings
 
