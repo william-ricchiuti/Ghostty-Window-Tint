@@ -3,7 +3,11 @@
 
 typeset -g ROOT=${0:A:h:h}
 typeset -g TMP=$(mktemp -d)
+[[ -d $TMP ]] || { print -u2 "no temporary folder, stopping"; exit 1 }
 
+# Forget the settings of the shell that runs this. With XDG_STATE_HOME or
+# GHOSTTY_TINT_STATE exported, the tests below would delete your saved colors.
+unset -m 'GHOSTTY_TINT_*' 'XDG_*'
 export HOME=$TMP/home GHOSTTY_TINT_FORCE=1 GHOSTTY_TINT_BASE='#282c34'
 mkdir -p $HOME/code/{alpha,beta,gamma}/sub $HOME/notes "$HOME/code/with space/.git"
 for p in alpha beta gamma; do mkdir $HOME/code/$p/.git; done
@@ -13,6 +17,8 @@ mkdir -p $HOME/code/worktree && print 'gitdir: /elsewhere' > $HOME/code/worktree
 
 typeset -g SCRIPT=${GWT_TEST_SCRIPT:-$ROOT/ghostty-window-tint.zsh}  # override to test another copy
 source $SCRIPT
+# A second guard: nothing below may run on a state file outside the test folder.
+[[ $GHOSTTY_TINT_STATE == $TMP/?* ]] || { print -u2 "state file is $GHOSTTY_TINT_STATE, stopping"; exit 1 }
 
 integer fails=0 passes=0
 check() {  # name expected actual
