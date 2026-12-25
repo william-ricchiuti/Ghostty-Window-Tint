@@ -379,15 +379,17 @@ _gwt_query_base() {
   REPLY=
   [[ -t 0 && -w /dev/tty ]] || return 2
   (( $+builtins[zselect] )) && zselect -t 0 -r 0 2>/dev/null && return 2
-  local resp= c
+  local resp= c question=$'\e]111\e\\\e]11;?\e\\'
   float -F left end=$(( EPOCHREALTIME + 0.3 ))
   # Ctrl-C here would stop the wait and leave the answer to be typed into the
   # prompt, so it is ignored for this moment.
   setopt local_options local_traps
   trap '' INT
-  printf '\e]111\e\\\e]11;?\e\\' > /dev/tty
   while (( (left = end - EPOCHREALTIME) > 0 )); do
-    read -rs -t $left -k 1 c < /dev/tty || break
+    # The question goes out as the "prompt" of the first read. By then read has
+    # switched echo off, so a fast answer can't show up on the screen.
+    read -rs -t $left -k 1 "c?$question" < /dev/tty || break
+    question=
     resp+=$c
     [[ $resp == *$'\e]11;'*($'\a'|$'\e\\') ]] && break
   done

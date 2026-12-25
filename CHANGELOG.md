@@ -20,6 +20,8 @@ Fixed:
   a command is already running when it comes.
   Arrow keys, a paste, Backspace or Ctrl-C during the first prompt no longer leave
   junk on the command line.
+- The terminal's answer (`^[]11;rgb:...`) no longer shows on screen now and then
+  when a new shell starts on a busy machine.
 - `ghostty-tint on` and `ghostty-tint reset` ask for the background again. Use
   `ghostty-tint on` after switching between a light and a dark theme.
 - `GHOSTTY_TINT_BASE`, `GHOSTTY_TINT_STRENGTH` and `GHOSTTY_TINT_PALETTE` are
