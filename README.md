@@ -4,12 +4,14 @@ Running several projects or AI agents in [Ghostty](https://ghostty.org/) side by
 side? Each project gets its own color, automatically, so you can tell your panes
 apart at a glance. Ported from
 [Wezterm-Window-Tint](https://github.com/william-ricchiuti/Wezterm-Window-Tint).
+There is also a version for Hyper:
+[hyper-windowtint](https://github.com/william-ricchiuti/hyper-windowtint).
 
 ![Three Ghostty windows, each tinted with its project's color](docs/screenshot.png)
 
-Each project (the git root of the current directory, or the directory itself
-outside a repo) gets a color from the same 12-color palette. Ghostty then shows
-that color in three places:
+A project is the nearest folder with a `.git`, or the folder itself. Each one
+gets a color from the same 12-color palette. Ghostty then shows that color in
+three places:
 
 - **Background and titlebar:** your background, blended slightly toward the project color.
 - **Border:** a thin border around each pane in the project color. It fades when the pane loses focus. This one is optional.
@@ -21,29 +23,34 @@ that color in three places:
 
 ## How it works
 
-Ghostty has no plugin or scripting API, so nothing inside Ghostty can watch
-directories and recolor the window. This port does the work in the shell
-instead and sends Ghostty standard color escape sequences:
+Ghostty has no plugin API that can recolor a window when its directory changes.
+This port does the work in the shell instead and sends Ghostty standard color
+escape sequences:
 
 | Sequence | Effect in Ghostty |
 | --- | --- |
-| `OSC 11` set background | Pane background changes. On macOS the titlebar follows it (see below). |
+| `OSC 11` set background | Pane background changes. On macOS the titlebar can follow it (see below). |
 | `OSC 12` set cursor color | Cursor changes. Ghostty also passes this color to custom shaders as `iCursorColor`. |
 
 The border is a small Ghostty custom shader that reads `iCursorColor` and draws
 an edge in that color.
 
 To blend with your real background, the script resets the background and asks
-Ghostty for it once per shell (`OSC 11 ;?`, usually 1 to 3 ms). Set
-`GHOSTTY_TINT_BASE` to skip the question.
+Ghostty for it once per shell (`OSC 11 ;?`, usually 1 to 3 ms). If no answer
+comes, it leaves the background alone and only colors the cursor and border.
+Set `GHOSTTY_TINT_BASE` to skip the question.
 
 ## Install
 
-Needs zsh and Ghostty 1.2 or newer. Tested on Ghostty 1.3.1 on macOS.
+Needs zsh. The border needs Ghostty 1.3.0 or newer: older versions can't compile
+the shader and show no border and no message. Tested by hand only on Ghostty
+1.3.1 on macOS.
 
-1. Copy the files:
+1. Download it and copy the files:
 
    ```sh
+   git clone https://github.com/william-ricchiuti/ghostty-window-tint.git
+   cd ghostty-window-tint
    mkdir -p ~/.config/ghostty/shaders
    cp ghostty-window-tint.zsh ~/.config/ghostty/
    cp shaders/window-tint-border.glsl ~/.config/ghostty/shaders/
@@ -67,19 +74,52 @@ Needs zsh and Ghostty 1.2 or newer. Tested on Ghostty 1.3.1 on macOS.
    The border costs about 16% of one CPU core while Ghostty is focused. Read
    [Resource use](#resource-use) before you turn it on if you care about battery.
 
+   The border is 6 pixels wide and is drawn over the edge of the pane. If it
+   touches your text, add `window-padding-x = 6` and `window-padding-y = 6`, or
+   lower `BORDER_PX` at the top of the shader.
+
 Open a new Ghostty window.
+
+### Update
+
+In the folder you cloned, run `git pull`, then the two `cp` lines from step 1
+again. Open a new window, or run `exec zsh` in the open ones.
+
+The second `cp` replaces the shader. If you changed `BORDER_PX` or
+`UNFOCUSED_FADE` in it, write your values down first and set them again.
+
+### Uninstall
+
+1. Remove the `source` line and any `GHOSTTY_TINT_...` lines from `~/.zshrc`, and
+   the two `custom-shader` lines from your Ghostty config.
+2. Delete the files:
+
+   ```sh
+   rm ~/.config/ghostty/ghostty-window-tint.zsh
+   rm ~/.config/ghostty/shaders/window-tint-border.glsl
+   rm -r ~/.local/state/ghostty-window-tint
+   ```
 
 ## Settings
 
 Set these in `~/.zshrc` before the `source` line:
 
 ```zsh
-GHOSTTY_TINT_STRENGTH=0.12        # 0..1, how strongly the bg/titlebar is tinted; 0 = off
+GHOSTTY_TINT_STRENGTH=0.12        # 0 to 1, how strongly the background is tinted
 GHOSTTY_TINT_BASE='#1e1e2e'       # your normal background; default: asked from Ghostty
-GHOSTTY_TINT_PALETTE=(rose:#fb7185 sky:#38bdf8 lime:#a3e635)
+GHOSTTY_TINT_PALETTE=('rose:#fb7185' 'sky:#38bdf8' 'lime:#a3e635')
+GHOSTTY_TINT_STATE=~/.local/state/ghostty-window-tint/assignments   # where colors are saved
 ```
 
-Border thickness and the unfocused fade are constants at the top of the shader.
+Strength 0 turns off the background and titlebar tint only. The cursor and the
+border keep the project color. Colors can be `#rrggbb` or `#rgb`.
+
+A mistake is reported once. A strength that is not a number becomes 0.12, and one
+outside 0 to 1 becomes 0 or 1. A palette entry that is not a color is skipped. If
+the base is not a color, Ghostty is asked instead.
+
+Border thickness (`BORDER_PX`) and the unfocused fade (`UNFOCUSED_FADE`) are
+constants at the top of the shader.
 
 ## Commands
 
@@ -87,25 +127,29 @@ Border thickness and the unfocused fade are constants at the top of the shader.
 ghostty-tint status   # color name, hex, and project root for this shell
 ghostty-tint reset    # forget all project -> color assignments
 ghostty-tint off      # restore Ghostty's normal colors in this shell
-ghostty-tint on
+ghostty-tint on       # tint again, and ask Ghostty for its background again
 ```
+
+After `reset`, other open windows keep their old color until you go to another
+project there or open a new shell.
 
 ## What it looks like in practice
 
-Tested by hand on Ghostty 1.3.1, macOS 27.2.1:
+Version 0.1.0, tested by hand on Ghostty 1.3.1, macOS 27.2.1. Later changes have
+only been run in automated tests that play the part of the terminal.
 
 | Situation | Result |
 | --- | --- |
 | `cd` into a repo, a second repo, a subfolder | Changes at the next prompt; subfolders keep the repo's color |
 | Non-git folder, `~`, `/` | Each gets its own color, no errors |
 | New tab or window in the same repo | Same color (assignments are shared) |
-| Splits in different repos | Each pane has its own border; the unfocused one fades; the titlebar follows the focused pane |
+| Splits in different repos | Each pane has its own border; the unfocused one fades; the titlebar follows the focused pane if that pane touches the top edge, otherwise the top left pane |
 | Window loses focus | Border fades, also with `custom-shader-animation = false` |
-| Light theme, `background-opacity < 1` | Works; the tint is blended with your real background and keeps the opacity |
+| Light theme, `background-opacity < 1` | The tint is blended with your real background and keeps the opacity. The cursor and border are faint on a light theme (see below) |
 | vim, nvim, less, htop, Claude Code | Colors stay during and after |
 | `exec zsh` in a tinted pane | No double tint |
 | Quick terminal | Tinted like any other pane |
-| Ten shells in ten new repos at once | State file intact; first 12 projects get 12 different colors |
+| Ten shells in ten new repos at once | State file intact. Different colors for each since the lock added after 0.1.0 (automated test) |
 | Typing before the first prompt | Typed commands run; a half-typed line stays on the command line |
 
 ### Titlebar per `macos-titlebar-style`
@@ -119,7 +163,7 @@ Tested by hand on Ghostty 1.3.1, macOS 27.2.1:
 
 ## Resource use
 
-Measured on a MacBook Pro (Apple M3 Pro, 18 GB, built-in 120 Hz display),
+Measured with version 0.1.0 on a MacBook Pro (Apple M3 Pro, 18 GB, built-in 120 Hz display),
 macOS 27.2.1, Ghostty 1.3.1, zsh 5.9. One window, idle at a prompt.
 
 **The zsh hook costs almost nothing.** **The border shader costs about 16% of
@@ -167,13 +211,36 @@ GPU use could not be isolated without `sudo powermetrics`; system-wide GPU
 utilization (from `ioreg`, shared with other apps) was about 2% for A, 21% for
 C and D, and 5% for C with vsync off.
 
+## How colors are picked
+
+- A new project gets the free color that differs most from the ones already in use.
+- Colors are saved, so every window agrees and they survive a restart. A project
+  never changes color by itself.
+- Every folder you stop in counts as a project, also outside a repo (`~`,
+  Downloads), and so does each worktree and submodule.
+- When all 12 are taken, a new project gets a color of a folder that no longer
+  exists, or else the color used by the fewest projects. Run `ghostty-tint reset`
+  to start over.
+
 ## Known limitations
 
 - **zsh only.** No bash or fish yet.
 - **tmux:** the script turns itself off inside tmux (it would need passthrough
   wrapping). The tint of the pane tmux was started from stays as it was.
-- **SSH:** the remote shell doesn't run the script, so the tint of the local
-  project stays until you return. Not tested on a real remote host yet.
+- **SSH:** the tint of the local project stays until you return, unless the
+  script is also installed on the remote machine. Not tested on a real remote host.
+- **Switching between light and dark:** a shell that is already open keeps
+  the tint of the old background, which can make text unreadable. Run
+  `ghostty-tint on` in that shell. New shells are right by themselves, unless you
+  set `GHOSTTY_TINT_BASE`.
+- **Light themes:** the cursor and border are hard to see.
+- **Text contrast:** the tint lowers it a little. If text gets hard to read, which
+  is most likely in a low-contrast theme like Solarized Dark, lower
+  `GHOSTTY_TINT_STRENGTH`.
+- **Similar colors.** Some colors look nearly the same to color-blind people. In
+  a simulation: sky and fuchsia, amber and lime, and indigo and violet with
+  deuteranopia; indigo, violet and fuchsia with protanopia. Use
+  `ghostty-tint status` for the name, or set your own `GHOSTTY_TINT_PALETTE`.
 - **Updates at the prompt.** A `cd` inside a running program, or a long-running
   command, doesn't change the color until the next prompt.
 - **Cursor and border are linked.** The border reads the cursor color, so a
@@ -186,23 +253,21 @@ C and D, and 5% for C with vsync off.
 - **Ghostty keeps a stale `iCursorColor`** after a cursor color reset.
   `ghostty-tint off` works around it by setting a gray cursor and resetting it
   for real when the next command starts.
-- **Typing during the 1 to 3 ms background question** at the first prompt: a
-  key you press in that window is put back on the command line, but an Enter
-  pressed in it is not replayed, so you'd press it again.
-- **More than 12 projects** reuse colors. Run `ghostty-tint reset` to start over.
+- **Typing during the 1 to 3 ms background question** at the first prompt:
+  letters are put back on the command line, but Enter, arrow keys and Ctrl-C are
+  ignored, so you'd press them again. If the terminal doesn't answer, this lasts
+  0.3 seconds, at two prompts.
+- **Symlinks:** a repo opened through a symlink counts as another project.
 
 ## Differences from the WezTerm plugin
 
-- **Colors persist.** Assignments are stored in
-  `~/.local/state/ghostty-window-tint/assignments`, so every shell and new window
-  agrees on a project's color, and colors survive restarts. In WezTerm they
-  reshuffled on restart. Run `ghostty-tint reset` to reshuffle.
+- **Colors persist.** The WezTerm plugin forgets them when WezTerm quits.
 - **Updates at the prompt,** not on a timer.
 - **No status badge.** Ghostty has no status bar. Use `ghostty-tint status` instead.
-- **Tint is per pane.** Each split keeps its own project color, and the titlebar
-  follows whichever pane is focused.
+- **Tint is per pane.** Each split keeps its own project color. The titlebar
+  follows the focused pane if it touches the top edge.
 
-## Development
+## Tests
 
 ```sh
 zsh -n ghostty-window-tint.zsh
