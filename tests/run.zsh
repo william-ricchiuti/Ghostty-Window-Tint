@@ -40,6 +40,10 @@ check root-home       $HOME                      "$(r _gwt_project_root $HOME)"
 check root-slash      /                          "$(r _gwt_project_root /)"
 check root-space      "$HOME/code/with space"    "$(r _gwt_project_root "$HOME/code/with space")"
 check root-worktree   $HOME/code/worktree        "$(r _gwt_project_root $HOME/code/worktree)"
+# A shell started in a deleted folder has "." as $PWD. The search for .git never
+# ended there, and the shell hung before its first prompt.
+gone=$(cd $HOME/notes; ulimit -t 1; zsh -f -c "${functions[_gwt_project_root]}"$'\nprint -r -- $REPLY' x . 2>/dev/null)
+check root-of-deleted-folder .                   "$gone"
 
 # Distinct colors for the first projects, and stable on repeat.
 local -a idx

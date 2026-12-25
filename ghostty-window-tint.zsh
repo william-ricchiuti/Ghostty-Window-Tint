@@ -202,7 +202,9 @@ _gwt_project_root() {
   [[ -z $dir ]] && dir=/
   while :; do
     if [[ -e $dir/.git ]]; then REPLY=$dir; return; fi
-    [[ $dir == $home || $dir == / ]] && break
+    # zsh started in a folder that was deleted has "." as $PWD, and the parent of
+    # "." is "." again.
+    [[ $dir == $home || $dir == (/|.) ]] && break
     dir=${dir:h}
   done
   dir=${1%/}
