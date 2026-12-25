@@ -14,7 +14,8 @@
 #   GHOSTTY_TINT_STRENGTH   how much of the project color goes into the
 #                           background, 0 to 1. Default 0.12. 0 = no bg tint.
 #   GHOSTTY_TINT_BASE       your normal background as #rrggbb. Default: asked
-#                           from Ghostty once per shell.
+#                           from Ghostty once per shell, and again after
+#                           "ghostty-tint on" (use that after a theme change).
 #   GHOSTTY_TINT_PALETTE    array of name:#rrggbb entries.
 #   GHOSTTY_TINT_STATE      file that stores project -> color assignments.
 #
@@ -53,6 +54,7 @@ fi
 
 zmodload zsh/mathfunc 2>/dev/null
 zmodload zsh/zselect 2>/dev/null
+zmodload zsh/datetime 2>/dev/null
 
 (( ${+GHOSTTY_TINT_PALETTE} )) || typeset -ga GHOSTTY_TINT_PALETTE=(
   rose:#fb7185 orange:#fb923c amber:#fbbf24 lime:#a3e635
@@ -63,7 +65,7 @@ zmodload zsh/zselect 2>/dev/null
 : ${GHOSTTY_TINT_STATE:=${XDG_STATE_HOME:-$HOME/.local/state}/ghostty-window-tint/assignments}
 
 typeset -g _gwt_enabled=1 _gwt_pwd= _gwt_root= _gwt_index= _gwt_base= _gwt_bg=
-typeset -g _gwt_cursor_reset_pending=0
+typeset -g _gwt_cursor_reset_pending=0 _gwt_unanswered=0
 typeset -g _gwt_hues_key=
 typeset -ga _gwt_hues
 
@@ -222,24 +224,71 @@ _gwt_typeahead() {
   [[ $s == *$'\e]11;'* ]] || REPLY=$s
 }
 
+# Make typed-ahead text fit to go back on the command line: apply Backspace and
+# drop arrow keys, paste markers and other control keys. Sets REPLY.
+_gwt_clean_typed() {
+  local s=$1 out=
+  while [[ -n $s ]]; do
+    case $s in
+      ($'\e['*[@-~]*)    s=${s#$'\e['}; s=${s#*[@-~]} ;;
+      ($'\eO'?*)         s=${s[4,-1]} ;;
+      ($'\e'*)           s=${s[3,-1]} ;;
+      ([$'\x7f\b']*)     out=${out%?}; s=${s[2,-1]} ;;
+      ($'\n'*|[^[:cntrl:]]*) out+=${s[1]}; s=${s[2,-1]} ;;
+      (*)                s=${s[2,-1]} ;;
+    esac
+  done
+  REPLY=${out%%$'\n'}
+}
+
 # Ask Ghostty for its configured background (after clearing any earlier tint).
-# Returns 2 without asking if a typed-ahead command (a full line) is already
-# waiting, so it runs normally; the caller tries again at the next prompt.
 # Keys typed while we wait for the answer are put back on the command line.
+# Returns 2 without asking if now is a bad moment; the next prompt asks again:
+#   - stdin is not the terminal (Powerlevel10k's instant prompt does this to
+#     the first prompt)
+#   - a typed-ahead command (a full line) is waiting, and should run normally
+# Returns 1 if no answer came.
 _gwt_query_base() {
   REPLY=
-  [[ -t 0 ]] && [[ -w /dev/tty ]] || return 1
+  [[ -t 0 && -w /dev/tty ]] || return 2
   (( $+builtins[zselect] )) && zselect -t 0 -r 0 2>/dev/null && return 2
   local resp= c
+  float -F left end=$(( EPOCHREALTIME + 0.3 ))
+  # Ctrl-C here would stop the wait and leave the answer to be typed into the
+  # prompt, so it is ignored for this moment.
+  setopt local_options local_traps
+  trap '' INT
   printf '\e]111\e\\\e]11;?\e\\' > /dev/tty
-  while read -rs -t 0.3 -k 1 c < /dev/tty; do
+  while (( (left = end - EPOCHREALTIME) > 0 )); do
+    read -rs -t $left -k 1 c < /dev/tty || break
     resp+=$c
     [[ $resp == *$'\e]11;'*($'\a'|$'\e\\') ]] && break
   done
   _gwt_typeahead "$resp"
-  local typed=${REPLY%%$'\n'}
-  [[ -n $typed ]] && print -z -- "$typed"
-  _gwt_parse_osc11 "$resp"
+  _gwt_clean_typed "$REPLY"
+  [[ -n $REPLY ]] && print -z -- "$REPLY"
+  _gwt_parse_osc11 "$resp" && return 0
+
+  # The answer may still come (slow SSH, busy machine). It would then arrive as
+  # if it were typed, so catch it with a key binding.
+  (( _gwt_unanswered++ ))
+  local map
+  zle -N _gwt_late_reply
+  for map in emacs viins vicmd; do bindkey -M $map '\e]11;' _gwt_late_reply; done
+  return 1
+}
+
+# The line editor just read the start of a late answer: read the rest and use it.
+_gwt_late_reply() {
+  local REPLY resp=$'\e]11;' c
+  while read -rs -t 0.3 -k 1 c; do
+    resp+=$c
+    [[ $resp == *($'\a'|$'\e\\') ]] && break
+  done
+  if [[ -z $_gwt_base ]] && _gwt_parse_osc11 "$resp"; then
+    _gwt_base=$REPLY
+    _gwt_apply > /dev/tty
+  fi
 }
 
 # --- main hook -------------------------------------------------------------
@@ -263,14 +312,12 @@ _gwt_update() {
   if [[ -z $_gwt_base ]]; then
     if [[ -n $GHOSTTY_TINT_BASE ]]; then
       _gwt_base=$GHOSTTY_TINT_BASE
-    elif [[ $1 != query ]]; then
-      return 1
+    elif [[ $1 != query ]] || (( _gwt_unanswered >= 2 )); then
+      return 1   # a terminal that ignored the question twice won't answer
     elif _gwt_query_base; then
       _gwt_base=$REPLY
-    elif (( $? == 2 )); then
-      return 1   # a typed-ahead command is waiting; ask at the next prompt
     else
-      _gwt_base='#282c34'   # Ghostty's default background
+      return 1
     fi
   fi
   _gwt_mix $_gwt_base ${GHOSTTY_TINT_PALETTE[_gwt_index]#*:} $GHOSTTY_TINT_STRENGTH
@@ -279,9 +326,10 @@ _gwt_update() {
 
 _gwt_apply() {
   (( _gwt_enabled )) || return 0
-  _gwt_update $1 || return 0
   # Re-sent on every prompt so the tint comes back after a program resets colors.
-  if (( GHOSTTY_TINT_STRENGTH > 0 )); then
+  # If the background is not known it is left alone: a guess could put a dark
+  # background under a light theme's dark text.
+  if _gwt_update $1 && (( GHOSTTY_TINT_STRENGTH > 0 )); then
     printf '\e]11;%s\e\\' $_gwt_bg
   fi
   printf '\e]12;%s\e\\' ${GHOSTTY_TINT_PALETTE[_gwt_index]#*:}
@@ -290,6 +338,11 @@ _gwt_apply() {
 _gwt_precmd() {
   local REPLY   # helpers use it for results; keep the user's own $REPLY
   _gwt_apply query
+}
+
+# Look everything up again, and ask for the background again at the next prompt.
+_gwt_forget() {
+  _gwt_pwd= _gwt_root= _gwt_index= _gwt_base= _gwt_bg= _gwt_unanswered=0
 }
 
 # A gray that reads as a normal cursor on the base background.
@@ -313,10 +366,13 @@ ghostty-tint() {
       local entry=${GHOSTTY_TINT_PALETTE[_gwt_index]}
       print -r -- "${(U)entry%%:*}  ${entry#*:}  ${_gwt_root/#$HOME/~}"
       (( _gwt_enabled )) || print -r -- "(off in this shell)"
+      (( _gwt_unanswered )) && [[ -z $_gwt_base ]] &&
+        print -r -- "(background not tinted: the terminal didn't say what it is; set GHOSTTY_TINT_BASE)"
+      return 0
       ;;
     reset)
       command rm -f -- $GHOSTTY_TINT_STATE
-      _gwt_pwd= _gwt_root= _gwt_index=
+      _gwt_forget
       _gwt_apply
       ;;
     off)
@@ -330,7 +386,8 @@ ghostty-tint() {
       _gwt_cursor_reset_pending=1
       ;;
     on)
-      _gwt_enabled=1 _gwt_pwd= _gwt_root= _gwt_index= _gwt_cursor_reset_pending=0
+      _gwt_enabled=1 _gwt_cursor_reset_pending=0
+      _gwt_forget
       _gwt_apply
       ;;
     *)

@@ -154,6 +154,9 @@ zpty -d gwt3
 
 # --- a real shell with a real .zshrc ---------------------------------------
 
+seen() { local rest=${buf//"$1"/}; REPLY=$(( (${#buf} - ${#rest}) / ${#1} )); }  # how often $1 is in $buf
+asked() { r seen $'\e]11;?'; }
+
 # session [-r reply] [-s script] [-a after] before line...
 # Starts an interactive zsh whose .zshrc runs $before, sources the script and
 # then runs $after. This test plays the terminal: it answers the background
@@ -161,7 +164,8 @@ zpty -d gwt3
 # waits for each prompt, and types each line. Everything the shell wrote ends
 # up in $buf.
 session() {
-  local reply=$'\e]11;rgb:1e1e/1e1e/2e2e\e\\' script=$SCRIPT after= opt OPTARG OPTIND=1
+  local dark=$'\e]11;rgb:1e1e/1e1e/2e2e\e\\'
+  local reply=$dark script=$SCRIPT after= opt OPTARG OPTIND=1
   while getopts r:s:a: opt; do
     case $opt in
       r) reply=$OPTARG ;;
@@ -182,17 +186,22 @@ $after" > $zd/.zshrc
   zpty -b sess "env -u GHOSTTY_TINT_BASE HOME=$HOME ZDOTDIR=$zd TERM=xterm-256color GHOSTTY_TINT_FORCE=1 GHOSTTY_TINT_STATE=$zd/state zsh -d -i"
   for line in "$@" ''; do
     (( prompts++ ))
-    for i in {1..300}; do
+    for i in {1..600}; do
       zpty -r -t sess chunk 2>/dev/null && buf+=$chunk || sleep 0.005
-      if [[ $reply != none ]] && (( ${#${(@M)${(s:?:)buf}:#*$'\e]11;'}} > answered )); then
-        (( answered++ )); zpty -w -n sess $reply
+      seen $'\e]11;?'
+      if [[ $reply != none ]] && (( REPLY > answered )); then
+        (( answered++ ))
+        [[ $reply == $'\x03' ]] && { zpty -w -n sess $reply; reply=$dark; }
+        sleep ${SLOW:-0}
+        zpty -w -n sess $reply
       fi
-      (( ${#${(@s:READY:)buf}} > prompts )) && break
+      seen READY; (( REPLY >= prompts )) && break
     done
     [[ -n $line ]] && zpty -w sess $line
   done
   zpty -d sess
 }
+
 
 # These .zshrc settings change what the script's own code would mean. Whatever
 # is set, before or after the source line, the shell must start without errors
@@ -237,6 +246,46 @@ check load-from-function "$plain" "$(tints)"
 zcompile "$TMP/my plugins/tint/tint.zsh"
 session -s "$TMP/my plugins/tint/tint.zsh" 'setopt extended_glob ksh_arrays' $two
 check load-compiled "$plain" "$(tints)"
+
+# --- the background question -----------------------------------------------
+
+clean() { r _gwt_clean_typed "$1"; }
+check clean-plain       'ls -la'      "$(clean 'ls -la')"
+check clean-arrows      'ls'          "$(clean $'l\e[A\eOBs\e[1;5C')"
+check clean-paste       'echo hi'     "$(clean $'\e[200~echo hi\e[201~')"
+check clean-backspace   'lx'          "$(clean $'ls\x7fx')"
+check clean-controls    'ab'          "$(clean $'a\x01\eb\tb\n')"
+check clean-unicode     'é日本'       "$(clean 'é日本')"
+_gwt_parse_osc11 $'\e]11;rgb:1e1e/zz/2e2e\a'; check parse-osc11-bad 1 $?
+
+# No answer: the background is left alone (a guess could put a dark background
+# under dark text), the cursor still gets its color, and it asks only twice.
+session -r none -a '' '' 'cd alpha' 'cd ../beta' 'ghostty-tint status'
+check silent-no-background  0  "$(r seen $'\e]11;#')"
+check silent-cursor         4  "$(r seen $'\e]12;#')"
+check silent-asks-twice     2  "$(asked)"
+[[ $buf == *'set GHOSTTY_TINT_BASE'* ]]; check silent-status 0 $?
+
+# A late answer is used, and doesn't end up on the command line.
+SLOW=0.5 session '' : 'print -r -- "<$_gwt_base>"'
+[[ $buf == *'<#1e1e2e>'* && $buf != *(not\ found|11\;rgb)* ]]; check late-answer 0 $?
+
+# Keys pressed during the question: "l", Up, "x", Backspace, "s" becomes "ls",
+# and the line typed here continues it. The answer is still read after Ctrl-C.
+session -r $'l\e[Ax\x7fs\e]11;rgb:f4f4/f1f1/eaea\e\\' '' ' >/dev/null; print "<$_gwt_base>"'
+[[ $buf == *'<#f4f1ea>'* && $buf != *(\^\[|not\ found|11\;rgb)* ]]; check keys-during-question 0 $?
+SLOW=0.1 session -r $'\x03' '' 'print "<$_gwt_base>"'
+[[ $buf == *'<#1e1e2e>'* && $buf != *(not\ found|11\;rgb)* ]]; check ctrl-c-during-question 0 $?
+
+# Powerlevel10k's instant prompt points stdin at /dev/null until after the
+# first prompt hook. The shell must ask at the next prompt instead of guessing.
+session -a 'exec {in}<&0 </dev/null; fix() { [[ -t 0 ]] || exec <&$in }; precmd_functions+=(fix)' '' 'cd alpha'
+check no-stdin-asks-later 1 "$(asked)"
+check no-stdin-tints      1 "$(r seen $'\e]11;#')"
+
+# on and reset ask again: the theme may have changed since.
+session '' 'ghostty-tint on' 'ghostty-tint reset'
+check on-and-reset-ask-again 3 "$(asked)"
 cd $HOME
 
 rm -rf $TMP   # not an EXIT trap: zpty children would run it too
