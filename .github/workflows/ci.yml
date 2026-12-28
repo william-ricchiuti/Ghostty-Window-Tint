@@ -2,16 +2,24 @@ name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install zsh and glslang (Linux)
         if: runner.os == 'Linux'
@@ -28,4 +36,6 @@ jobs:
         run: zsh -f -i tests/run.zsh
 
       - name: Shader compiles against Ghostty's prefix
-        run: sh tests/check-shader.sh
+        run: |
+          sh tests/check-shader.sh
+          GHOSTTY_REF=v1.3.0 sh tests/check-shader.sh   # the oldest release the border works in

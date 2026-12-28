@@ -11,7 +11,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-curl -fsSL "$PREFIX_URL" -o "$tmp/prefix.glsl"
+curl -fsSL --retry 3 "$PREFIX_URL" -o "$tmp/prefix.glsl"
 cat "$tmp/prefix.glsl" "$here/shaders/window-tint-border.glsl" > "$tmp/shader.frag"
 glslangValidator -G "$tmp/shader.frag" -o /dev/null
 echo "shader OK (ghostty ${GHOSTTY_REF})"
